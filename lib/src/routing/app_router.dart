@@ -12,6 +12,7 @@ import '../shared/widgets/app_empty_state.dart';
 import '../theme/app_curves.dart';
 import '../theme/app_durations.dart';
 import '../ui/auth/bloc/auth_bloc.dart';
+import '../ui/appliances/customer_appliances_page.dart';
 import '../ui/auth/bloc/session_bloc.dart';
 import '../ui/auth/forgot_password_screen.dart';
 import '../ui/auth/login_screen.dart';
@@ -20,6 +21,7 @@ import '../ui/auth/session_gate_page.dart';
 import '../ui/auth/signup_screen.dart';
 import '../ui/auth/verify_email_screen.dart';
 import '../ui/home/home_page.dart';
+import '../ui/dispatch/inspection_dispatch_page.dart';
 import '../ui/marketplace/customer_quotes_page.dart';
 import '../ui/marketplace/job_detail_page.dart';
 import '../ui/marketplace/jobs_page.dart';
@@ -31,6 +33,7 @@ import '../ui/notifications/notifications_page.dart';
 import '../ui/onboarding/onboarding_page.dart';
 import '../ui/profile/profile_page.dart';
 import '../ui/provider/provider_onboarding_page.dart';
+import '../ui/provider/pricing/provider_pricing_page.dart';
 import '../ui/requests/service_request_form_page.dart';
 import '../ui/requests/service_request_history_page.dart';
 import '../ui/requests/service_request_detail_page.dart';
@@ -64,7 +67,9 @@ String? redirectForSession(SessionState session, String location) {
           session.user?.role != UserRole.provider) {
         return AppRoutes.home;
       }
-      if ((location == AppRoutes.serviceRequests ||
+      if ((location == AppRoutes.customerAppliances ||
+              location.startsWith('${AppRoutes.customerAppliances}/') ||
+              location == AppRoutes.serviceRequests ||
               location.startsWith('${AppRoutes.serviceRequests}/')) &&
           session.user?.role != UserRole.customer) {
         return AppRoutes.home;
@@ -159,8 +164,15 @@ class AppRouter {
           pageBuilder: (context, state) => _motionPage(
             context,
             state,
-            ServiceRequestHistoryPage(userId: session.state.user?.id ?? ''),
-            pageKey: ValueKey('requests-${session.state.user?.id}'),
+            ServiceRequestHistoryPage(
+              userId: session.state.user?.id ?? '',
+              applianceId: state.uri.queryParameters['applianceId'],
+            ),
+            pageKey: ValueKey((
+              'requests',
+              session.state.user?.id,
+              state.uri.queryParameters['applianceId'],
+            )),
           ),
         ),
         GoRoute(
@@ -172,9 +184,15 @@ class AppRouter {
             ServiceRequestFormPage(
               userId: session.state.user?.id ?? '',
               initialCategoryId: state.uri.queryParameters['categoryId'],
+              initialApplianceId: state.uri.queryParameters['applianceId'],
               initialCity: session.state.user?.city ?? '',
             ),
-            pageKey: ValueKey('request-form-${session.state.user?.id}'),
+            pageKey: ValueKey((
+              'request-form',
+              session.state.user?.id,
+              state.uri.queryParameters['categoryId'],
+              state.uri.queryParameters['applianceId'],
+            )),
           ),
         ),
         GoRoute(
@@ -215,6 +233,56 @@ class AppRouter {
             state,
             ProviderMatchingSettingsPage(userId: session.state.user?.id ?? ''),
             pageKey: ValueKey('matching-settings-${session.state.user?.id}'),
+          ),
+        ),
+        GoRoute(
+          path: AppRoutes.inspectionDispatch,
+          name: AppRouteNames.inspectionDispatch,
+          // Historical participants retain access after a profile-role change.
+          pageBuilder: (context, state) => _motionPage(
+            context,
+            state,
+            InspectionDispatchPage(
+              userId: session.state.user?.id ?? '',
+              initialApplianceId: state.uri.queryParameters['applianceId'],
+              initialRequestId: state.uri.queryParameters['requestId'],
+              startNew: state.uri.queryParameters['new'] == 'true',
+            ),
+            pageKey: ValueKey((
+              'inspections',
+              session.state.user?.id,
+              session.state.user?.role,
+              state.uri.queryParameters['applianceId'],
+              state.uri.queryParameters['requestId'],
+              state.uri.queryParameters['new'],
+            )),
+          ),
+        ),
+        GoRoute(
+          path: AppRoutes.customerAppliances,
+          name: AppRouteNames.customerAppliances,
+          pageBuilder: (context, state) => _motionPage(
+            context,
+            state,
+            CustomerAppliancesPage(
+              userId: session.state.user?.id ?? '',
+              initialApplianceId: state.uri.queryParameters['applianceId'],
+            ),
+            pageKey: ValueKey((
+              'appliances',
+              session.state.user?.id,
+              state.uri.queryParameters['applianceId'],
+            )),
+          ),
+        ),
+        GoRoute(
+          path: AppRoutes.providerPricing,
+          name: AppRouteNames.providerPricing,
+          pageBuilder: (context, state) => _motionPage(
+            context,
+            state,
+            ProviderPricingPage(userId: session.state.user?.id ?? ''),
+            pageKey: ValueKey('pricing-${session.state.user?.id}'),
           ),
         ),
         GoRoute(
@@ -368,7 +436,8 @@ class AppRouter {
     Widget child, {
     LocalKey? pageKey,
   }) => CustomTransitionPage<void>(
-    key: pageKey ?? state.pageKey,
+    // Preserve account isolation without reusing keys across repeated pushes.
+    key: pageKey == null ? state.pageKey : ValueKey((state.pageKey, pageKey)),
     transitionDuration: AppMotion.durationOf(context, AppDurations.quick),
     reverseTransitionDuration: AppMotion.durationOf(context, AppDurations.fast),
     child: child,

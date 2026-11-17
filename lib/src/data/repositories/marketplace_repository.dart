@@ -9,6 +9,7 @@ import '../../utils/task_runner.dart';
 import '../../utils/typedefs.dart';
 import '../models/auth_session.dart';
 import '../models/marketplace.dart';
+import '../models/offer_provider.dart';
 import '../models/service_request.dart';
 import '../models/user_model.dart';
 import 'auth_repository.dart';
@@ -35,6 +36,21 @@ class MarketplaceRepository {
   final Duration _timeout;
   final _writingUsers = <String>{};
   final _pending = <String, _PendingMutation>{};
+  final _stagedListings = <String, ({String summary, String city})>{};
+
+  /// Only new, explicitly reviewed requests enter this session-only checkpoint.
+  void stageListing(
+    String requestId, {
+    required String userId,
+    required String summary,
+    required String city,
+  }) {
+    _stagedListings.putIfAbsent(
+      '$userId/request/$requestId',
+      () => (summary: summary, city: city),
+    );
+  }
+
   static final _uuid = RegExp(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
   );
@@ -53,45 +69,50 @@ class MarketplaceRepository {
     'marketplace.errors.conflict',
     'marketplace.errors.status',
     'marketplace.errors.unpublished',
+    'marketplace.errors.busy',
   };
   static const _setupErrors = {'PGRST202', 'PGRST205', '42883', '42P01'};
 
   bool get isDemo => _auth.isDemo;
+  DemoMarketplaceStore get demoStore => _demo;
 
   bool hasPendingOperation(String entityId, {required String userId}) =>
+      _stagedListings.containsKey('$userId/request/$entityId') ||
       _pending.containsKey('$userId/request/$entityId') ||
       _pending.containsKey('$userId/job/$entityId');
 
   /// Recover the original intent even if its page was closed or rebuilt.
   /// Never replace an ambiguous write with the newly displayed form values.
-  FutureEither<void> retryPending(
-    String entityId, {
-    required String userId,
-  }) => _withActor(userId, null, (user, check) async {
-    _id(entityId);
-    final requestKey = '$userId/request/$entityId';
-    final key = _pending.containsKey(requestKey)
-        ? requestKey
-        : '$userId/job/$entityId';
-    final operation = _pending[key];
-    if (operation == null) return;
-    final requiredRole = switch (operation.name) {
-      'save_provider_quote' || 'withdraw_provider_quote' => UserRole.provider,
-      'publish_request_listing' || 'accept_provider_quote' => UserRole.customer,
-      _ => null,
-    };
-    if (requiredRole != null && user.role != requiredRole) {
-      throw const ServerFailure('marketplace.errors.access');
+  FutureEither<void> retryPending(String entityId, {required String userId}) {
+    final staged = _stagedListings['$userId/request/$entityId'];
+    if (staged != null) {
+      return publishListing(
+        entityId,
+        userId: userId,
+        summary: staged.summary,
+        city: staged.city,
+        consent: true,
+      ).then((result) => result.map((_) {}));
     }
-    await _mutate<Object>(
-      key: key,
-      name: operation.name,
-      params: operation.params,
-      check: check,
-      decode: operation.decode,
-      reconcile: operation.reconcile,
-    );
-  }, writes: true);
+    return _withActor(userId, null, (_, check) async {
+      _id(entityId);
+      final requestKey = '$userId/request/$entityId';
+      final key = _pending.containsKey(requestKey)
+          ? requestKey
+          : '$userId/job/$entityId';
+      final operation = _pending[key];
+      if (operation == null) return;
+      // The server resolves original receipts before new-role admission checks.
+      await _mutate<Object>(
+        key: key,
+        name: operation.name,
+        params: operation.params,
+        check: check,
+        decode: operation.decode,
+        reconcile: operation.reconcile,
+      );
+    }, writes: true);
+  }
 
   FutureEither<MarketplacePage<MarketplaceListing>> loadFeed({
     required String userId,
@@ -187,85 +208,209 @@ class MarketplaceRepository {
     );
   });
 
+  FutureEither<List<OfferProvider>> loadOfferProviders(
+    String requestId, {
+    required String userId,
+    required Set<String> providerIds,
+  }) => _withActor(userId, UserRole.customer, (_, check) async {
+    _id(requestId);
+    if (providerIds.length > 50) {
+      throw const ServerFailure('marketplace.errors.invalid');
+    }
+    if (isDemo) {
+      _demoCustomerRequest(requestId, userId);
+      return [
+        for (final id in providerIds)
+          if (_demo.quotes.values.any(
+                (quote) =>
+                    quote.requestId == requestId && quote.providerId == id,
+              ) &&
+              _demo.providers[id] != null)
+            OfferProvider(
+              id: id,
+              bio: '',
+              serviceAreas: List.unmodifiable(
+                _demo.providers[id]!.serviceAreas,
+              ),
+              verified: _demo.providers[id]!.verified,
+              sample: DemoMarketplaceStore.sampleOfferAmounts.containsKey(id),
+            ),
+      ];
+    }
+    for (final id in providerIds) {
+      _id(id);
+    }
+    final json = await _rpc('get_offer_provider_details', {
+      'p_request_id': requestId,
+      'p_provider_ids': providerIds.toList(),
+    }, check);
+    final profiles = (json['items'] as List)
+        .map((item) => OfferProvider.fromJson(item as Map<String, dynamic>))
+        .toList();
+    if (profiles.any((profile) => !providerIds.contains(profile.id)) ||
+        profiles.map((profile) => profile.id).toSet().length !=
+            profiles.length) {
+      throw const ServerFailure('marketplace.errors.invalid');
+    }
+    return profiles;
+  });
+
   FutureEither<MarketplaceListing> publishListing(
     String requestId, {
     required String userId,
     required String summary,
     required String city,
     required bool consent,
-  }) => _withActor(userId, UserRole.customer, (user, check) async {
-    _id(requestId);
-    if (!consent) throw const ServerFailure('marketplace.errors.consent');
-    final text = summary.trim();
-    final area = city.trim();
-    if (text.runes.length < 10 || text.runes.length > 1000) {
-      throw const ServerFailure('marketplace.errors.summary');
-    }
-    if (area.runes.length < 2 || area.runes.length > 100) {
-      throw const ServerFailure('marketplace.errors.city');
-    }
-    bool matches(MarketplaceListing value) =>
-        value.requestId == requestId &&
-        value.summary == text &&
-        value.city == area;
-    if (isDemo) {
-      final request = _demoCustomerRequest(requestId, userId);
-      final existing = _demo.listings[requestId];
-      if (existing != null) {
-        if (!matches(existing)) {
-          throw const ServerFailure('marketplace.errors.conflict');
+  }) =>
+      _withActor(userId, UserRole.customer, (user, check) async {
+        _id(requestId);
+        if (!consent) throw const ServerFailure('marketplace.errors.consent');
+        final text = summary.trim();
+        final area = city.trim();
+        if (text.runes.length < 10 || text.runes.length > 1000) {
+          throw const ServerFailure('marketplace.errors.summary');
         }
-        return existing;
-      }
-      if (request.status != ServiceRequestStatus.open) {
+        if (area.runes.length < 2 || area.runes.length > 100) {
+          throw const ServerFailure('marketplace.errors.city');
+        }
+        bool matches(MarketplaceListing value) =>
+            value.requestId == requestId &&
+            value.summary == text &&
+            value.city == area;
+        if (isDemo) {
+          final request = _demoCustomerRequest(requestId, userId);
+          final existing = _demo.listings[requestId];
+          if (existing != null) {
+            if (!matches(existing)) {
+              throw const ServerFailure('marketplace.errors.conflict');
+            }
+            return existing;
+          }
+          if (request.status != ServiceRequestStatus.open) {
+            throw const ServerFailure('marketplace.errors.status');
+          }
+          final listing = MarketplaceListing(
+            requestId: requestId,
+            categoryId: request.categoryId,
+            categoryNameEn: request.categoryNameEn,
+            categoryNameAr: request.categoryNameAr,
+            categoryIconKey: request.categoryIconKey,
+            summary: text,
+            city: area,
+            publishedAt: _now().toUtc(),
+            requestStatus: ServiceRequestStatus.open,
+          );
+          _demo.listings[requestId] = listing;
+          return listing;
+        }
+        return _mutate(
+          key: '$userId/request/$requestId',
+          name: 'publish_request_listing',
+          params: {
+            'p_request_id': requestId,
+            'p_summary': text,
+            'p_city': area,
+            'p_consent': consent,
+          },
+          check: check,
+          decode: (json) {
+            final listing = MarketplaceListing.fromJson(json);
+            if (!matches(listing)) {
+              throw const ServerFailure('marketplace.errors.invalid');
+            }
+            return listing;
+          },
+          reconcile: (check) async {
+            final book = await _customerBook(requestId, userId, check);
+            if (book.listing != null) {
+              if (!matches(book.listing!)) {
+                throw const _ResolvedFailure('marketplace.errors.conflict');
+              }
+              return book.listing;
+            }
+            if (book.requestStatus != ServiceRequestStatus.open) {
+              throw const _ResolvedFailure('marketplace.errors.status');
+            }
+            return null;
+          },
+        );
+      }, writes: true).then(
+        (result) => result.map((listing) {
+          _stagedListings.remove('$userId/request/$requestId');
+          return listing;
+        }),
+      );
+
+  /// Explicit local prototype action. Never calls a live RPC or changes eligibility.
+  FutureEither<CustomerQuoteBook> generateSampleOffers(
+    String requestId, {
+    required String userId,
+  }) {
+    if (!isDemo) {
+      return runTask(() async {
+        throw const ServerFailure('marketplace.sample_demo_only');
+      });
+    }
+    return _withActor(userId, UserRole.customer, (user, check) async {
+      _id(requestId);
+      final active = await _activeDemoCategories(check);
+      final request = _demoCustomerRequest(requestId, userId);
+      if (request.status != ServiceRequestStatus.open ||
+          _demoJobForRequest(requestId) != null) {
         throw const ServerFailure('marketplace.errors.status');
       }
-      final listing = MarketplaceListing(
-        requestId: requestId,
-        categoryId: request.categoryId,
-        categoryNameEn: request.categoryNameEn,
-        categoryNameAr: request.categoryNameAr,
-        categoryIconKey: request.categoryIconKey,
-        summary: text,
-        city: area,
-        publishedAt: _now().toUtc(),
-        requestStatus: ServiceRequestStatus.open,
-      );
-      _demo.listings[requestId] = listing;
-      return listing;
-    }
-    return _mutate(
-      key: '$userId/request/$requestId',
-      name: 'publish_request_listing',
-      params: {
-        'p_request_id': requestId,
-        'p_summary': text,
-        'p_city': area,
-        'p_consent': consent,
-      },
-      check: check,
-      decode: (json) {
-        final listing = MarketplaceListing.fromJson(json);
-        if (!matches(listing)) {
-          throw const ServerFailure('marketplace.errors.invalid');
+      final listing = _demo.listings[requestId];
+      if (listing == null) {
+        throw const ServerFailure('marketplace.errors.unpublished');
+      }
+      final now = _now().toUtc();
+      final pending = <ProviderQuote>[];
+      var matching = false;
+      var eligible = false;
+      for (final entry in DemoMarketplaceStore.sampleOfferAmounts.entries) {
+        if (entry.key == userId || !_canQuote(entry.key, listing, active)) {
+          continue;
         }
-        return listing;
-      },
-      reconcile: (check) async {
-        final book = await _customerBook(requestId, userId, check);
-        if (book.listing != null) {
-          if (!matches(book.listing!)) {
-            throw const _ResolvedFailure('marketplace.errors.conflict');
-          }
-          return book.listing;
-        }
-        if (book.requestStatus != ServiceRequestStatus.open) {
-          throw const _ResolvedFailure('marketplace.errors.status');
-        }
-        return null;
-      },
-    );
-  }, writes: true);
+        eligible = true;
+        if (!_demo.canAcquireCapacity(entry.key, now)) continue;
+        matching = true;
+        // Preserve revisions, withdrawn quotes and all seeded/provider terms.
+        if (_demoOwnQuote(entry.key, requestId) != null) continue;
+        pending.add(
+          ProviderQuote(
+            id: _newId(),
+            requestId: requestId,
+            providerId: entry.key,
+            providerName: entry.key == DemoMarketplaceStore.sampleProviderId
+                ? 'Sample Marketplace Provider'
+                : DemoMarketplaceStore.maintenanceProviders
+                      .singleWhere((provider) => provider.id == entry.key)
+                      .name,
+            amountMinor: entry.value,
+            currency: QuoteDraft.currency,
+            durationMinutes: 90,
+            notes:
+                'DEMO ONLY / عرض تجريبي فقط: Sample labour for the described work. '
+                'Parts and extra work require a separate agreement. Not a market price.',
+            revision: 1,
+            status: QuoteStatus.pending,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+      if (!matching) {
+        throw ServerFailure(
+          eligible ? 'marketplace.sample_busy' : 'marketplace.sample_no_match',
+        );
+      }
+      check();
+      for (final quote in pending) {
+        _demo.quotes[quote.id] = quote;
+      }
+      return _demoBook(requestId, userId, null, 20);
+    }, writes: true);
+  }
 
   FutureEither<ProviderQuote> saveQuote(
     QuoteDraft draft, {
@@ -439,8 +584,11 @@ class MarketplaceRepository {
     ProviderQuote quote, {
     required String userId,
     required bool consent,
-  }) => _withActor(userId, UserRole.customer, (user, check) async {
+  }) => _withActor(userId, null, (user, check) async {
     _quoteIdentity(quote);
+    if (quote.providerId == userId) {
+      throw const ServerFailure('marketplace.errors.access');
+    }
     if (!consent) throw const ServerFailure('marketplace.errors.consent');
     bool matches(ServiceJob job) =>
         job.customerId == userId &&
@@ -463,8 +611,19 @@ class MarketplaceRepository {
         }
         return existing;
       }
+      if (user.role != UserRole.customer) {
+        throw const ServerFailure('marketplace.errors.access');
+      }
       final active = await _activeDemoCategories(check);
       final request = _demoCustomerRequest(quote.requestId, userId);
+      final committed = _demoJobForRequest(quote.requestId);
+      if (committed != null) {
+        if (!matches(committed) ||
+            _demo.quotes[quote.id]?.revision != quote.revision) {
+          throw const ServerFailure('marketplace.errors.conflict');
+        }
+        return committed;
+      }
       final current = _demo.quotes[quote.id];
       final listing = _demo.listings[request.id];
       if (current == null ||
@@ -514,10 +673,15 @@ class MarketplaceRepository {
         ],
       );
       // No await within the commit: all demo observers see one coherent state.
-      _demo.requests[request.id] = ServiceRequest.fromJson({
+      final assigned = ServiceRequest.fromJson({
         ...request.toJson(),
         'status': 'assigned',
       });
+      check();
+      if (!_demo.acquireJobCapacity(job, _newId(), now)) {
+        throw const ServerFailure('marketplace.errors.busy');
+      }
+      _demo.requests[request.id] = assigned;
       _demo.listings[request.id] = listing.withStatus(
         ServiceRequestStatus.assigned,
       );
@@ -655,7 +819,12 @@ class MarketplaceRepository {
           createdAt: _now().toUtc(),
         ),
       );
+      check();
       _demo.jobs[job.id] = next;
+      if (DemoMarketplaceStore.occupiesCapacity(current.status) &&
+          !DemoMarketplaceStore.occupiesCapacity(next.status)) {
+        _demo.releaseJobCapacity(current, next.updatedAt);
+      }
       return next;
     }
     return _mutate(

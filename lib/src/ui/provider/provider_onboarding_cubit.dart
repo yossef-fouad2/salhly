@@ -200,6 +200,39 @@ class ProviderOnboardingCubit extends Cubit<ProviderOnboardingState> {
     );
   }
 
+  Future<bool> finishWithoutCertificate() async {
+    final profile = state.profile;
+    if (isClosed || state.isBusy || profile == null || !profile.canSubmit) {
+      return false;
+    }
+    if (!_validateCompleteProfile(profile)) return false;
+
+    emit(state.copyWith(operation: ProviderOperation.saving));
+    final result = await _repository.saveProfile(profile);
+    if (isClosed) return false;
+    return result.fold(
+      (failure) {
+        _fail(failure.message);
+        return false;
+      },
+      (saved) {
+        emit(
+          state.copyWith(
+            profile: saved,
+            isDirty: false,
+            operation: ProviderOperation.idle,
+            clearDocument: true,
+            consent: false,
+            notice: saved.canSubmit
+                ? 'provider.skipped_notice'
+                : 'provider.saved',
+          ),
+        );
+        return true;
+      },
+    );
+  }
+
   Future<void> pickDocument() async {
     if (state.isBusy || !(state.profile?.canSubmit ?? false)) return;
     emit(state.copyWith(operation: ProviderOperation.picking));
@@ -230,18 +263,7 @@ class ProviderOnboardingCubit extends Cubit<ProviderOnboardingState> {
   Future<void> submit() async {
     final profile = state.profile;
     if (state.isBusy || profile == null || !profile.canSubmit) return;
-    final error = profile.validate(forSubmission: true);
-    if (error != null) {
-      _fail(
-        error,
-        step: switch (error) {
-          'provider.errors.bio' || 'provider.errors.skills' => 0,
-          'provider.errors.areas' || 'provider.errors.availability' => 1,
-          _ => null,
-        },
-      );
-      return;
-    }
+    if (!_validateCompleteProfile(profile)) return;
     final document = state.document;
     if (document == null) return _fail('provider.errors.document_required');
     if (!state.consent) return _fail('provider.errors.consent');
@@ -294,6 +316,20 @@ class ProviderOnboardingCubit extends Cubit<ProviderOnboardingState> {
         return bytes;
       },
     );
+  }
+
+  bool _validateCompleteProfile(ProviderProfile profile) {
+    final error = profile.validate(forSubmission: true);
+    if (error == null) return true;
+    _fail(
+      error,
+      step: switch (error) {
+        'provider.errors.bio' || 'provider.errors.skills' => 0,
+        'provider.errors.areas' || 'provider.errors.availability' => 1,
+        _ => null,
+      },
+    );
+    return false;
   }
 
   void _fail(String message, {int? step}) {

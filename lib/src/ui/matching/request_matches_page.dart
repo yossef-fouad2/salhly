@@ -91,7 +91,8 @@ class _RequestMatchesViewState extends State<_RequestMatchesView>
   Future<void> _quotes() async {
     final cubit = context.read<RequestMatchingCubit>();
     if (!cubit.active) return;
-    await context.pushNamed(
+    await marketplaceOpenContext(
+      context,
       AppRouteNames.requestQuotes,
       pathParameters: {'requestId': widget.requestId},
     );
@@ -185,7 +186,7 @@ class _RequestMatchesViewState extends State<_RequestMatchesView>
                       SizedBox(height: AppSpacing.md),
                       AppButton(
                         key: const ValueKey('matching-open-quotes'),
-                        label: 'matching.compare_quotes'.tr(),
+                        label: 'bookings.offers'.tr(),
                         variant: ButtonVariant.outline,
                         onPressed: _quotes,
                       ),

@@ -19,6 +19,40 @@ String marketplaceDate(BuildContext context, DateTime value) =>
         .add_jm()
         .format(value.toLocal());
 
+// Keep repository error keys intact for authorization and exact-retry handling.
+String? marketplaceErrorKey(String? key, {required bool customer}) => customer
+    ? switch (key) {
+        'marketplace.errors.access' => 'bookings.errors.access',
+        'marketplace.errors.not_found' => 'bookings.errors.not_found',
+        'marketplace.errors.currency' => 'bookings.errors.currency',
+        _ => key,
+      }
+    : key;
+
+Future<void> marketplaceOpenContext(
+  BuildContext context,
+  String routeName, {
+  Map<String, String> pathParameters = const {},
+}) async {
+  if (ModalRoute.isCurrentOf(context) == false) return;
+  final router = GoRouter.of(context);
+  final location = router.namedLocation(
+    routeName,
+    pathParameters: pathParameters,
+  );
+  final matches = router.routerDelegate.currentConfiguration.matches;
+  if (matches.isNotEmpty && matches.last.matchedLocation == location) return;
+  // Reuse only the immediate parent; never skip intervening draft/action guards.
+  if (matches.length > 1 &&
+      matches[matches.length - 2] is RouteMatch &&
+      matches[matches.length - 2].matchedLocation == location &&
+      router.canPop()) {
+    router.pop();
+    return;
+  }
+  await router.pushNamed(routeName, pathParameters: pathParameters);
+}
+
 class MarketplaceScaffold extends StatelessWidget {
   const MarketplaceScaffold({
     super.key,
@@ -240,16 +274,21 @@ class MarketplaceQuoteCard extends StatelessWidget {
     required this.quote,
     this.onAccept,
     this.showAccept = false,
+    this.identity,
+    this.secondaryAction,
   });
   final ProviderQuote quote;
   final VoidCallback? onAccept;
   final bool showAccept;
+  final Widget? identity;
+  final Widget? secondaryAction;
   @override
   Widget build(BuildContext context) => AppCard(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(quote.providerName, style: context.textTheme.titleLarge),
+        identity ??
+            Text(quote.providerName, style: context.textTheme.titleLarge),
         SizedBox(height: AppSpacing.sm),
         Text(
           'marketplace.quote_status.${quote.status.wireName}'.tr(),
@@ -279,6 +318,7 @@ class MarketplaceQuoteCard extends StatelessWidget {
             onPressed: onAccept,
           ),
         ],
+        ?secondaryAction,
       ],
     ),
   );

@@ -706,6 +706,61 @@ void main() {
       },
     );
 
+    for (final status in <String?>[null, 'rejected']) {
+      test(
+        'certificate-free save keeps ${status ?? 'no'} review and sends no consent or Storage traffic',
+        () async {
+          backend.snapshot = _snapshot(status: status);
+          final verification = backend.snapshot['verification'];
+          final input = _profile(skillId: _skillId).copyWith(
+            bio: 'Updated professional details without a certificate upload.',
+          );
+          expect(input.validate(forSubmission: true), isNull);
+
+          final saved = await _success(repository.saveProfile(input));
+
+          final request = backend.requests.single;
+          expect(request.method, 'POST');
+          expect(request.isRpc('save_provider_onboarding'), isTrue);
+          expect(request.json, {
+            'p_provider_id': _userId,
+            'p_bio': input.bio,
+            'p_skill_ids': [_skillId],
+            'p_service_areas': ['Cairo'],
+            'p_availability': [_hours.toJson()],
+          });
+          expect(saved.bio, input.bio);
+          expect(saved.verification?.status.name, status);
+          expect(backend.snapshot['verification'], verification);
+          expect(backend.uploads, isEmpty);
+          expect(backend.deletions, isEmpty);
+          expect(await _success(repository.loadProfile(_userId)), saved);
+          expect(backend.requests.map((request) => request.uri.path), [
+            '/rest/v1/rpc/save_provider_onboarding',
+            '/rest/v1/rpc/get_provider_onboarding',
+          ]);
+          expect(auth.hasListeners, isFalse);
+        },
+      );
+    }
+
+    test('certificate-free save retains active-service validation without uploading', () async {
+      backend.intercept = (request) => request.isRpc('save_provider_onboarding')
+          ? _Reply.sqlError('provider.errors.skills')
+          : null;
+      final before = Map<String, dynamic>.from(backend.snapshot);
+
+      await _expectFailure(
+        repository.saveProfile(_profile(skillId: _skillId)),
+        'provider.errors.skills',
+      );
+
+      expect(backend.requests.single.isRpc('save_provider_onboarding'), isTrue);
+      expect(backend.snapshot, before);
+      expect(backend.uploads, isEmpty);
+      expect(backend.deletions, isEmpty);
+    });
+
     test('explicit demo mode ignores even an injected live client', () async {
       final demoAuth = _SessionAuth(demo: true);
       addTearDown(demoAuth.dispose);

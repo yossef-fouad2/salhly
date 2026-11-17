@@ -17,6 +17,10 @@ class ServiceRequestReviewStep extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (state.saved != null && state.submitted == null) ...[
+            Text('requests.publication_pending'.tr()),
+            SizedBox(height: AppSpacing.md),
+          ],
           AppCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -32,6 +36,29 @@ class ServiceRequestReviewStep extends StatelessWidget {
                       category?.name(context.locale.languageCode) ??
                       'requests.errors.category'.tr(),
                 ),
+                _ReviewField(
+                  label: 'requests.appliance_optional'.tr(),
+                  value:
+                      state.selectedAppliance?.label ??
+                      (draft.applianceId == null
+                              ? 'requests.appliance_none'
+                              : 'requests.appliance_linked')
+                          .tr(),
+                ),
+                if (draft.applianceId != null)
+                  TextButton.icon(
+                    key: const ValueKey('request-review-appliance'),
+                    onPressed: state.isBusy
+                        ? null
+                        : () => context.pushNamed(
+                            AppRouteNames.customerAppliances,
+                            queryParameters: {
+                              'applianceId': draft.applianceId!,
+                            },
+                          ),
+                    icon: const Icon(Icons.kitchen_outlined),
+                    label: Text('requests.appliance_view'.tr()),
+                  ),
                 _ReviewField(
                   label: 'requests.description'.tr(),
                   value: draft.description.trim(),

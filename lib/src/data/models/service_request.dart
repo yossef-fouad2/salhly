@@ -69,6 +69,7 @@ class ServiceRequestDraft extends Equatable {
   ServiceRequestDraft({
     required this.id,
     this.categoryId,
+    this.applianceId,
     this.title = '',
     this.description = '',
     this.city = '',
@@ -78,11 +79,20 @@ class ServiceRequestDraft extends Equatable {
     this.consent = false,
   }) : photos = List.unmodifiable(photos);
 
-  factory ServiceRequestDraft.create({String? categoryId, String city = ''}) =>
-      ServiceRequestDraft(id: _newId(), categoryId: categoryId, city: city);
+  factory ServiceRequestDraft.create({
+    String? categoryId,
+    String? applianceId,
+    String city = '',
+  }) => ServiceRequestDraft(
+    id: _newId(),
+    categoryId: categoryId,
+    applianceId: applianceId,
+    city: city,
+  );
 
   final String id;
   final String? categoryId;
+  final String? applianceId;
   final String title;
   final String description;
   final String city;
@@ -96,6 +106,8 @@ class ServiceRequestDraft extends Equatable {
   ServiceRequestDraft copyWith({
     String? categoryId,
     bool clearCategory = false,
+    String? applianceId,
+    bool clearAppliance = false,
     String? title,
     String? description,
     String? city,
@@ -107,6 +119,7 @@ class ServiceRequestDraft extends Equatable {
   }) => ServiceRequestDraft(
     id: id,
     categoryId: clearCategory ? null : categoryId ?? this.categoryId,
+    applianceId: clearAppliance ? null : applianceId ?? this.applianceId,
     title: title ?? this.title,
     description: description ?? this.description,
     city: city ?? this.city,
@@ -120,6 +133,9 @@ class ServiceRequestDraft extends Equatable {
     if (!validId(id)) return 'requests.errors.invalid_request';
     if (categoryId == null || categoryId!.trim().isEmpty) {
       return 'requests.errors.category';
+    }
+    if (applianceId != null && !validId(applianceId!)) {
+      return 'requests.errors.appliance';
     }
     if (!_textWithin(title, 5, 120)) return 'requests.errors.title';
     if (!_textWithin(description, 10, 2000)) {
@@ -147,6 +163,7 @@ class ServiceRequestDraft extends Equatable {
   List<Object?> get props => [
     id,
     categoryId,
+    applianceId,
     title,
     description,
     city,
@@ -200,6 +217,7 @@ class ServiceRequest extends Equatable {
     required this.id,
     required this.customerId,
     required this.categoryId,
+    this.applianceId,
     required this.categoryNameEn,
     required this.categoryNameAr,
     required this.categoryIconKey,
@@ -228,6 +246,7 @@ class ServiceRequest extends Equatable {
       id: json['id'] as String,
       customerId: json['customer_id'] as String,
       categoryId: json['category_id'] as String,
+      applianceId: json['appliance_id'] as String?,
       categoryNameEn: json['category_name_en'] as String,
       categoryNameAr: json['category_name_ar'] as String,
       categoryIconKey: json['category_icon_key'] as String,
@@ -249,6 +268,8 @@ class ServiceRequest extends Equatable {
     if (!ServiceRequestDraft.validId(request.id) ||
         request.customerId.isEmpty ||
         request.categoryId.isEmpty ||
+        (request.applianceId != null &&
+            !ServiceRequestDraft.validId(request.applianceId!)) ||
         request.categoryNameEn.isEmpty ||
         request.categoryNameAr.isEmpty ||
         request.categoryIconKey.isEmpty ||
@@ -287,6 +308,7 @@ class ServiceRequest extends Equatable {
   final String id;
   final String customerId;
   final String categoryId;
+  final String? applianceId;
   final String categoryNameEn;
   final String categoryNameAr;
   final String categoryIconKey;
@@ -308,6 +330,7 @@ class ServiceRequest extends Equatable {
     'id': id,
     'customer_id': customerId,
     'category_id': categoryId,
+    'appliance_id': applianceId,
     'category_name_en': categoryNameEn,
     'category_name_ar': categoryNameAr,
     'category_icon_key': categoryIconKey,
@@ -330,6 +353,7 @@ class ServiceRequest extends Equatable {
     id,
     customerId,
     categoryId,
+    applianceId,
     categoryNameEn,
     categoryNameAr,
     categoryIconKey,

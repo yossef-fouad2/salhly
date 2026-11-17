@@ -15,8 +15,10 @@ feature roadmap, [AGENTS.md](AGENTS.md) for architecture rules,
   Profile. Icons are Material defaults and easy to replace later.
 - Home: role-aware greeting, service-category browsing and search.
 - Customer requests: a three-step form with a category, problem description,
-  manually entered location, optional preferred time, and up to three private
-  photos. Open **New request** or choose **Request this service** on a category.
+  manual location or optional one-shot device autofill, an optional appliance link,
+  preferred time, and up to three private photos. One **Post request** action saves
+  private details and publishes the explicitly reviewed description/city, then opens
+  Offers. Interrupted posting retries the original request without duplicate saves.
 - Request history/details: owned, paginated requests, private on-demand photo
   viewing, and cancellation. **My requests** is available from Home and Profile.
 - Quotes: explicitly publish a separate public summary/city, browse eligible
@@ -24,15 +26,31 @@ feature roadmap, [AGENTS.md](AGENTS.md) for architecture rules,
   Acceptance checks the displayed revision and selects one provider atomically.
 - Jobs: participant-only details, frozen accepted terms, recorded status history,
   provider progress updates, customer completion confirmation, and pre-work
-  cancellation. Open **My jobs** from Home or Profile.
+  cancellation. Customers open **My bookings**; providers retain **My jobs**.
+  Bookings include links back to their request and offers.
 - Matching: opt-in provider discovery for an open published request, explainable
   rule-based recommendations, and all-eligible browsing. Optional coarse points,
   service-area wall-clock hours, and self-reported category experience contribute
   only when provided; unknown factors use an explicitly neutral prior.
+- Appliance inventory: customers can add, edit and archive their own washing
+  machines and ACs from **Manage my appliances** on Home. Unknown installation/service
+  dates stay unknown; archiving retains the record rather than deleting history.
+  Appliance activity connects linked requests, bookings and inspection records.
+- Provider pricing: **Manage my rate cards** on Home supports private drafts, exact EGP
+  inspection fees, optional repair ranges, and explicitly published 30-day rate
+  snapshots. Editing a draft does not change published terms. Publication requires
+  current verification, a relevant skill and a matching service-area label.
+- Inspection dispatch: **Arrange an inspection** on customer Home and
+  **Availability and inspection offers** on provider Home support consented manual
+  points, ranked offer waves, expiring provisional reservations, exact-fee approval,
+  and free pre-inspection cancellation. Ordinary jobs and inspections share one
+  technician capacity guard. This phase ends at confirmation, not completed work.
 - Notifications: per-user inbox with read state.
 - Profile: editable name, phone, and city, plus a language switch (English/Arabic).
 - Provider setup: saved professional details, service skills/areas, weekly
   availability, private credential submission, and trusted-review status.
+  Providers may finish setup without a certificate; this saves details without
+  submitting for review or granting verified-provider eligibility.
   Open **Manage provider setup** from a provider's Home or Profile tab.
 - Interaction polish: reduced-motion-aware transitions, retained tab input,
   Material press feedback, and lazy notification rows that stay visible on refresh.
@@ -61,15 +79,32 @@ flutter run
 ```
 
 Demo mode works immediately. To use Supabase, follow [SETUP.md](SETUP.md):
-create a project, run the five migrations in order (foundation, provider
-onboarding, service requests, quotes and jobs, matching), and put your public URL/key in `.env`. The setup
+create a project, run the nine migrations in order (foundation, provider
+onboarding, service requests, quotes and jobs, matching, maintenance foundation,
+inspection dispatch, customer appliance requests, offer provider details),
+and put your public URL/key in `.env`. The setup
 guide also covers private Storage, request consent/retention, and trusted review.
 
 For a complete local marketplace walkthrough, use the customer account and the
 separate `marketplace-provider@salahly.demo` account, both with `Salahly123!`.
 That provider is an explicitly synthetic plumbing/Cairo eligibility fixture,
 not a reviewed M5 submission. Ordinary demo provider submissions still remain
-pending. Quotes and jobs are created by user actions, not fabricated automatically.
+pending. The default demo now starts with clearly labelled prototype records;
+you can act on these examples or create your own requests and quotes.
+Use **Generate sample offers** in Offers for an explicit single-device demo.
+It preserves existing offers and only uses matching, available sample technicians.
+Offer cards show initials and available professional details; reviews remain
+unavailable because no review system exists.
+
+Sign in as `customer@salahly.demo` to explore **4 appliances, 8 service requests,
+9 pending/historical quotes, and 3 jobs**. Examples include a private request,
+two competing washer quotes, an active washer job, a completed AC job, and a
+plumbing job awaiting customer confirmation. These are synthetic ordinary-service
+records, not real dispatch, payment, or AI results. New customer signups remain empty.
+
+After updating the code, **hot restart the app (not just hot reload)** to load
+the populated demo. Changes persist while the app runs, including account switches;
+restarting restores the initial sample dataset. Live Supabase data is never seeded.
 
 Open matching from a published request's quotes screen. The demo includes two
 additional, explicitly synthetic discovery-only candidates to illustrate missing
@@ -77,17 +112,62 @@ data and different experience; they cannot sign in or submit quotes. Matching
 settings are separate from M5 credential review and never approve an ordinary
 provider. See `SETUP.md` for optional sample points and service-area hours.
 
+For the maintenance foundation, expand **Synthetic appliance providers (demo only)** on
+the demo sign-in screen. `washer1@salahly.demo`, `washer2@salahly.demo`,
+`ac1@salahly.demo` and `ac2@salahly.demo` use the same `Salahly123!` demo password.
+These four explicitly synthetic accounts share the marketplace store and each
+has an editable sample pricing card. Prices are not market evidence or real
+provider offers, and sample maintenance rules are not manufacturer guidance.
+Ordinary signups and credential submissions still cannot self-approve.
+The washer and AC samples also have declared matching signals in the populated
+prototype, so their open requests can demonstrate existing recommendations.
+
+For a single-device inspection demonstration, sign in as the demo customer and
+open **Arrange an inspection**, then **New inspection search**. Select a sample
+appliance (an AC is a useful first test), enter a short shareable description and
+separate fake private problem/address details, and set the service city to **Cairo**.
+Use **Use labelled sample point**, check both consent statements, then choose
+**Search with a sample response** and confirm the labelled demo action. This
+activates eligible sample technicians, submits the reviewed details and attempts
+one provisional response immediately. It never approves a fee or confirms a visit.
+The current request and exact fee are shown at the top of the page. Review the
+terms, then explicitly approve, decline, or cancel. A declined fee requires a
+separate **Find another technician** action. An old **No match** request is finished;
+create a new request rather than trying to respond to the old one.
+
+The ordinary **Search, without booking** path remains available. For a manual
+sample-response test, first **Activate labelled sample technicians**, then submit
+and press **Simulate a sample provider response** in the current request card within
+the 30-second offer window. Sample points expire after 60 seconds and fee leases
+after 90 seconds; there is no automatic heartbeat or deadline bypass. Sample rates
+cover Cairo only. The sample washer already on an ordinary job stays busy; existing
+work is never erased or cancelled to force a match. These shortcuts are demo-only.
+
+Live and demo inspection forms use manually reported coordinates, not device GPS
+or public matching origins. Provider points are private and latest-only. Candidates
+see only the shared summary, appliance type, area and approximate distance; only
+the explicitly approved technician receives the visit address and private details.
+This text-only phase does not upload inspection photos or charge a customer.
+
 ## Not built yet
 
-Realtime/push notifications, ratings,
-complaints, warranties, price estimation, and the AI diagnosis assistant are
+GPS-based technician tracking, inspection travel/completion and repair handoff,
+realtime/push notifications,
+preventive scheduling, trained failure prediction, ratings, complaints, warranties,
+price estimation, and the AI diagnosis assistant are
 future milestones described in [MILESTONES.md](MILESTONES.md). The UI says so
 where relevant instead of showing dead buttons.
+The inventory/pricing foundation and transactional dispatch are not
+the entire dispatch/estimate/maintenance plan. Hosted inspection acceptance is
+still unverified, and confirmed visits cannot yet record inspection start or
+completion. Rate publication does not itself
+book an inspection, collect payment, or authorize repair work.
 
-Original requests remain private unless the customer explicitly accepts a quote
-and consents to sharing their original text/location with that selected provider.
-The open feed contains only the separately consented summary, city label, and
-category metadata. Request photos stay customer-only even after acceptance.
+New requests publish only the reviewed description, city label and category after
+explicit posting consent. Older private requests still require separate publication
+from Offers. The address and preferred time are disclosed only to the selected
+provider after acceptance consent. Appliance metadata and request photos stay
+customer-only even after acceptance.
 A preferred time is not a booked appointment; cancellation does not delete photos.
 Demo requests/photos stay in memory and reset on restart. Interrupted submissions
 retain a stable request ID; uncertain outcomes lock editing until reconciled.
@@ -111,7 +191,7 @@ flutter test
 
 Local checks cover demo flows, offline client behavior, responsive/RTL layouts,
 and motion/rendering regressions. The local SQL runner checks migrations, grants,
-triggers, RLS, and independent-connection quote/job races on disposable native
+triggers, RLS, and independent-connection quote/job, pricing and dispatch races on disposable native
 PostgreSQL. See the verification record in [MILESTONES.md](MILESTONES.md) for
 actual results. These are not hosted Supabase checks. Real Auth, OTP email delivery,
 SDK session lifecycle, hosted private Storage, and HTTP authorization still require the dedicated test

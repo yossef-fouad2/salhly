@@ -57,6 +57,74 @@ void main() {
     });
     tearDown(() => auth.dispose());
 
+    test(
+      'reviewed staged publication survives page loss and isolates accounts',
+      () async {
+        auth.change(const AuthSession(user: fixture.customer));
+        await _success(
+          requests.submitRequest(_requestDraft(), userId: fixture.customerId),
+        );
+        expect(
+          repository.hasPendingOperation(
+            fixture.requestId,
+            userId: fixture.customerId,
+          ),
+          isFalse,
+        );
+        expect(store.listings, isEmpty);
+        repository.stageListing(
+          fixture.requestId,
+          userId: fixture.customerId,
+          summary: fixture.summary,
+          city: 'Cairo',
+        );
+        repository.stageListing(
+          fixture.requestId,
+          userId: fixture.customerId,
+          summary: 'Must not replace reviewed intent',
+          city: 'Alexandria',
+        );
+        expect(
+          repository.hasPendingOperation(
+            fixture.requestId,
+            userId: fixture.customerId,
+          ),
+          isTrue,
+        );
+        expect(
+          repository.hasPendingOperation(
+            fixture.requestId,
+            userId: fixture.otherId,
+          ),
+          isFalse,
+        );
+        auth.change(const AuthSession(user: fixture.provider));
+        final denied = await repository.retryPending(
+          fixture.requestId,
+          userId: fixture.customerId,
+        );
+        expect(denied.isLeft(), isTrue);
+        expect(store.listings, isEmpty);
+        auth.change(const AuthSession(user: fixture.customer));
+        await _success(
+          repository.retryPending(
+            fixture.requestId,
+            userId: fixture.customerId,
+          ),
+        );
+        expect(store.listings[fixture.requestId]?.summary, fixture.summary);
+        expect(store.listings[fixture.requestId]?.city, 'Cairo');
+        expect(store.requests, hasLength(1));
+        expect(
+          repository.hasPendingOperation(
+            fixture.requestId,
+            userId: fixture.customerId,
+          ),
+          isFalse,
+        );
+      },
+    );
+
     Future<MarketplaceListing> publish({
       String id = fixture.requestId,
       String category = 'demo-plumbing',
@@ -79,6 +147,218 @@ void main() {
         ),
       );
     }
+
+    test('new published request generates stable sample terms and accepts a booking', () async {
+      await publish();
+      expect(store.quotes, isEmpty);
+      final book = await _success(
+        repository.generateSampleOffers(
+          fixture.requestId,
+          userId: fixture.customerId,
+        ),
+      );
+      final quote = book.quotes.single;
+      expect(quote.providerId, DemoMarketplaceStore.sampleProviderId);
+      expect(quote.amountMinor, 35000);
+      expect(quote.revision, 1);
+      expect(quote.notes, contains('DEMO ONLY'));
+      expect(store.jobs, isEmpty);
+      expect(store.capacityClaims, isEmpty);
+      clock = clock.add(const Duration(minutes: 1));
+      expect(
+        (await _success(
+          repository.generateSampleOffers(
+            fixture.requestId,
+            userId: fixture.customerId,
+          ),
+        )).quotes,
+        [quote],
+      );
+      final job = await _success(
+        repository.acceptQuote(
+          quote,
+          userId: fixture.customerId,
+          consent: true,
+        ),
+      );
+      expect(job.quoteRevision, quote.revision);
+      expect(job.amountMinor, quote.amountMinor);
+      expect(job.notes, quote.notes);
+      expect(job.status, JobStatus.selected);
+      expect(job.history.single.actorId, fixture.customerId);
+      expect(
+        await _success(repository.loadJob(job.id, userId: fixture.customerId)),
+        job,
+      );
+      await _failure(
+        repository.generateSampleOffers(
+          fixture.requestId,
+          userId: fixture.customerId,
+        ),
+        'marketplace.errors.status',
+      );
+      expect(store.jobs.values.single, job);
+      expect(store.quotes.values.single.revision, 1);
+    });
+
+    test(
+      'sample offers reject unpublished, cancelled and foreign requests',
+      () async {
+        auth.change(const AuthSession(user: fixture.customer));
+        await _success(
+          requests.submitRequest(_requestDraft(), userId: fixture.customerId),
+        );
+        await _failure(
+          repository.generateSampleOffers(
+            fixture.requestId,
+            userId: fixture.customerId,
+          ),
+          'marketplace.errors.unpublished',
+        );
+        await publish();
+        auth.change(const AuthSession(user: fixture.otherCustomer));
+        await _failure(
+          repository.generateSampleOffers(
+            fixture.requestId,
+            userId: fixture.otherId,
+          ),
+          'marketplace.errors.not_found',
+        );
+        await _failure(
+          repository.generateSampleOffers(
+            fixture.requestId,
+            userId: fixture.customerId,
+          ),
+          'marketplace.errors.access',
+        );
+        auth.change(const AuthSession(user: fixture.customer));
+        await _success(
+          requests.cancelRequest(fixture.requestId, userId: fixture.customerId),
+        );
+        await _failure(
+          repository.generateSampleOffers(
+            fixture.requestId,
+            userId: fixture.customerId,
+          ),
+          'marketplace.errors.status',
+        );
+        expect(store.quotes, isEmpty);
+      },
+    );
+
+    test('sample offers skip busy and ineligible providers without changing capacity', () async {
+      await publish();
+      const providerId = DemoMarketplaceStore.sampleProviderId;
+      store.providers[providerId] = _eligibleProvider(verified: false);
+      await _failure(
+        repository.generateSampleOffers(
+          fixture.requestId,
+          userId: fixture.customerId,
+        ),
+        'marketplace.sample_no_match',
+      );
+      store.providers[providerId] = _eligibleProvider();
+      const claim = DemoProviderCapacityClaim(
+        providerId: providerId,
+        source: DemoCapacitySource.inspectionVisit,
+        sourceId: 'visit',
+        token: 'token',
+      );
+      expect(store.acquireCapacity(claim, clock), isTrue);
+      await _failure(
+        repository.generateSampleOffers(
+          fixture.requestId,
+          userId: fixture.customerId,
+        ),
+        'marketplace.sample_busy',
+      );
+      expect(store.capacityClaims[providerId], same(claim));
+      expect(store.quotes, isEmpty);
+      await publish(id: fixture.id(2), city: 'Giza');
+      await publish(id: fixture.id(3), category: 'demo-electrical');
+      for (final id in [fixture.id(2), fixture.id(3)]) {
+        await _failure(
+          repository.generateSampleOffers(id, userId: fixture.customerId),
+          'marketplace.sample_no_match',
+        );
+      }
+      expect(store.providers[fixture.providerId]!.verified, isTrue);
+      expect(store.quotes, isEmpty);
+    });
+
+    test(
+      'live sample generation rejects before authentication or backend calls',
+      () async {
+        final liveAuth = _SessionAuth(demo: false);
+        addTearDown(liveAuth.dispose);
+        final live = MarketplaceRepository(
+          authRepository: liveAuth,
+          demoStore: store,
+        );
+        await _failure(
+          live.generateSampleOffers(
+            fixture.requestId,
+            userId: fixture.customerId,
+          ),
+          'marketplace.sample_demo_only',
+        );
+        expect(store.quotes, isEmpty);
+        expect(store.jobs, isEmpty);
+        expect(liveAuth.hasListeners, isFalse);
+      },
+    );
+
+    test(
+      'sample generation is revoked if the session changes during auth',
+      () async {
+        await publish();
+        final gate = Completer<Either<Failure, AuthSession>>();
+        auth.checkOverride = () => gate.future;
+        final pending = repository.generateSampleOffers(
+          fixture.requestId,
+          userId: fixture.customerId,
+        );
+        await Future<void>.delayed(Duration.zero);
+        auth.change(const AuthSession());
+        auth.change(const AuthSession(user: fixture.customer));
+        gate.complete(right(const AuthSession(user: fixture.customer)));
+        await _failure(pending, 'marketplace.errors.access');
+        expect(store.quotes, isEmpty);
+      },
+    );
+
+    test(
+      'prototype generation retains seeded quotes and occupied physical jobs',
+      () async {
+        final prototype = DemoMarketplaceStore.prototype(now: clock);
+        final market = MarketplaceRepository(
+          authRepository: auth,
+          demoStore: prototype,
+          now: () => clock,
+        );
+        const customer = AppUser(
+          id: DemoMarketplaceStore.sampleCustomerId,
+          email: 'customer@salahly.demo',
+          name: 'Sample Customer',
+          role: UserRole.customer,
+        );
+        auth.change(const AuthSession(user: customer));
+        final washer = prototype.requests.values.firstWhere(
+          (request) =>
+              request.categoryId == 'demo-appliance-repair' &&
+              request.status == ServiceRequestStatus.open &&
+              prototype.listings.containsKey(request.id),
+        );
+        final before = Map.of(prototype.quotes);
+        final jobs = Map.of(prototype.jobs);
+        await _success(
+          market.generateSampleOffers(washer.id, userId: customer.id),
+        );
+        expect(prototype.quotes, before);
+        expect(prototype.jobs, jobs);
+        expect(prototype.hasPhysicalJob('demo-washer-one'), isTrue);
+      },
+    );
 
     Future<ServiceJob> assign({String request = fixture.requestId}) async {
       await publish(id: request);
@@ -305,7 +585,11 @@ void main() {
         expect(ordinary.id, 'demo-provider');
         expect(demoStore.providers.keys, [
           DemoMarketplaceStore.sampleProviderId,
+          ...DemoMarketplaceStore.maintenanceProviders.map(
+            (provider) => provider.id,
+          ),
         ]);
+        expect(demoStore.providers.containsKey(ordinary.id), isFalse);
         final forged = ProviderProfile(
           userId: ordinary.id,
           bio: 'An experienced synthetic plumbing provider.',
@@ -360,7 +644,7 @@ void main() {
           demoStore
               .providers[DemoMarketplaceStore.sampleProviderId]!
               .serviceAreas,
-          ['Cairo'],
+          ['Cairo', 'القاهرة'],
         );
       },
     );
@@ -868,6 +1152,9 @@ void main() {
         );
         expect(freshRequests.demoStore.providers.keys, [
           DemoMarketplaceStore.sampleProviderId,
+          ...DemoMarketplaceStore.maintenanceProviders.map(
+            (provider) => provider.id,
+          ),
         ]);
         expect(
           await _success(
@@ -1859,6 +2146,59 @@ void main() {
         isFalse,
       );
     });
+
+    for (final operation in [
+      _Mutation.publish,
+      _Mutation.save,
+      _Mutation.withdraw,
+    ]) {
+      test(
+        '${operation.name} original retry survives a profile-role change without granting new actions',
+        () async {
+          await actAs(operation.actor);
+          backend.intercept = (call) => call.isRpc(operation.rpc)
+              ? const _Reply.disconnected()
+              : _Reply.json(operation.reconciliation(committed: false));
+          await _failure(
+            operation.run(repository),
+            'marketplace.errors.uncertain',
+          );
+          await actAs(
+            AppUser(
+              id: operation.actor.id,
+              email: operation.actor.email,
+              name: operation.actor.name,
+              role: operation.actor.role == UserRole.provider
+                  ? UserRole.customer
+                  : UserRole.provider,
+            ),
+          );
+          backend.intercept = (call) => call.isRpc(operation.rpc)
+              ? _Reply.json(operation.result)
+              : _Reply.json(operation.reconciliation(committed: true));
+          await _success(
+            repository.retryPending(
+              operation.entityId,
+              userId: operation.actor.id,
+            ),
+          );
+          expect(backend.rpc(operation.rpc), hasLength(2));
+          expect(backend.rpc(operation.rpc).last.json, operation.params);
+          expect(
+            repository.hasPendingOperation(
+              operation.entityId,
+              userId: operation.actor.id,
+            ),
+            isFalse,
+          );
+          await _failure(
+            operation.run(repository, changed: true),
+            'marketplace.errors.access',
+          );
+          expect(backend.rpc(operation.rpc), hasLength(2));
+        },
+      );
+    }
 
     for (final operation in _Mutation.values) {
       test('${operation.name} serializes only exact RPC parameters', () async {

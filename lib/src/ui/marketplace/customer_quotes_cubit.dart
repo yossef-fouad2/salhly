@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../data/models/marketplace.dart';
+import '../../data/models/offer_provider.dart';
 import '../../data/models/service_request.dart';
 import '../../data/models/user_model.dart';
 import '../../data/repositories/marketplace_repository.dart';
@@ -15,6 +16,7 @@ enum CustomerQuotesOperation {
   loadingMore,
   publishing,
   accepting,
+  generatingSamples,
 }
 
 class CustomerQuotesState extends Equatable {
@@ -28,6 +30,9 @@ class CustomerQuotesState extends Equatable {
     this.errorMessage,
     this.notice,
     this.revoked = false,
+    this.providers = const {},
+    this.profilesLoading = false,
+    this.profilesFailed = false,
   });
   final CustomerQuoteBook? book;
   final String summary;
@@ -38,10 +43,14 @@ class CustomerQuotesState extends Equatable {
   final String? errorMessage;
   final String? notice;
   final bool revoked;
+  final Map<String, OfferProvider> providers;
+  final bool profilesLoading;
+  final bool profilesFailed;
 
   bool get busy => operation != CustomerQuotesOperation.idle;
   bool get hasUnsavedChanges =>
       summary.isNotEmpty || city.isNotEmpty || consent;
+  bool get canNavigate => !busy && !uncertain && !revoked && !hasUnsavedChanges;
   bool get canPublish =>
       !busy &&
       !uncertain &&
@@ -65,6 +74,9 @@ class CustomerQuotesState extends Equatable {
     bool? uncertain,
     String? errorMessage,
     String? notice,
+    Map<String, OfferProvider>? providers,
+    bool? profilesLoading,
+    bool? profilesFailed,
   }) => CustomerQuotesState(
     book: book ?? this.book,
     summary: summary ?? this.summary,
@@ -75,6 +87,9 @@ class CustomerQuotesState extends Equatable {
     errorMessage: errorMessage,
     notice: notice,
     revoked: revoked,
+    providers: providers ?? this.providers,
+    profilesLoading: profilesLoading ?? this.profilesLoading,
+    profilesFailed: profilesFailed ?? this.profilesFailed,
   );
 
   @override
@@ -90,6 +105,9 @@ class CustomerQuotesState extends Equatable {
     errorMessage,
     notice,
     revoked,
+    providers,
+    profilesLoading,
+    profilesFailed,
   ];
 }
 
@@ -114,6 +132,68 @@ class CustomerQuotesCubit extends Cubit<CustomerQuotesState> {
   ({String summary, String city, bool consent})? _pendingPublication;
   ProviderQuote? _pendingAcceptance;
   bool _acceptConsent = false;
+  int _profileGeneration = 0;
+
+  Future<void> loadProfiles() async {
+    if (isClosed || !_session.active || state.profilesLoading) return;
+    final ids = state.book?.quotes.map((quote) => quote.providerId).toSet();
+    if (ids == null || ids.isEmpty) return;
+    final generation = ++_profileGeneration;
+    emit(
+      state.copyWith(
+        profilesLoading: true,
+        profilesFailed: false,
+        errorMessage: state.errorMessage,
+        notice: state.notice,
+      ),
+    );
+    final profiles = <String, OfferProvider>{};
+    final list = ids.toList();
+    // Bounded batches, once per quote refresh, never per card rebuild.
+    for (var offset = 0; offset < list.length; offset += 50) {
+      final result = await _repository.loadOfferProviders(
+        requestId,
+        userId: userId,
+        providerIds: list.skip(offset).take(50).toSet(),
+      );
+      if (isClosed || !_session.active || generation != _profileGeneration) {
+        return;
+      }
+      var failed = false;
+      result.fold(
+        (failure) {
+          failed = true;
+          if (marketplaceAccessError(failure.message)) _session.revoke();
+        },
+        (items) {
+          for (final item in items) {
+            profiles[item.id] = item;
+          }
+        },
+      );
+      if (!_session.active) return;
+      if (failed) {
+        emit(
+          state.copyWith(
+            providers: const {},
+            profilesLoading: false,
+            profilesFailed: true,
+            errorMessage: state.errorMessage,
+            notice: state.notice,
+          ),
+        );
+        return;
+      }
+    }
+    emit(
+      state.copyWith(
+        providers: Map.unmodifiable(profiles),
+        profilesLoading: false,
+        errorMessage: state.errorMessage,
+        notice: state.notice,
+      ),
+    );
+  }
 
   Future<void> refresh() => _load(more: false);
   Future<void> loadMore() => _load(more: true);
@@ -127,12 +207,16 @@ class CustomerQuotesCubit extends Cubit<CustomerQuotesState> {
       return;
     }
     final previous = state.book;
+    _profileGeneration++;
     emit(
       state.copyWith(
         operation: more
             ? CustomerQuotesOperation.loadingMore
             : CustomerQuotesOperation.loading,
         uncertain: _repository.hasPendingOperation(requestId, userId: userId),
+        providers: const {},
+        profilesLoading: false,
+        profilesFailed: false,
       ),
     );
     final result = await _repository.loadCustomerQuotes(
@@ -168,6 +252,9 @@ class CustomerQuotesCubit extends Cubit<CustomerQuotesState> {
         ),
       );
     });
+    if (!isClosed && _session.active && state.errorMessage == null) {
+      await loadProfiles();
+    }
   }
 
   void updateSummary(String value) {
@@ -210,6 +297,37 @@ class CustomerQuotesCubit extends Cubit<CustomerQuotesState> {
     );
     _pendingAcceptance = null;
     await _publishPending();
+  }
+
+  Future<void> generateSampleOffers() async {
+    if (isClosed ||
+        !_session.active ||
+        !_repository.isDemo ||
+        !state.canAccept ||
+        state.errorMessage != null) {
+      return;
+    }
+    emit(state.copyWith(operation: CustomerQuotesOperation.generatingSamples));
+    final result = await _repository.generateSampleOffers(
+      requestId,
+      userId: userId,
+    );
+    if (isClosed || !_session.active) return;
+    result.fold(_failRead, (book) {
+      if (book.customerId != userId || book.requestId != requestId) {
+        return _session.revoke();
+      }
+      emit(
+        state.copyWith(
+          book: book,
+          operation: CustomerQuotesOperation.idle,
+          notice: 'marketplace.sample_ready',
+        ),
+      );
+    });
+    if (!isClosed && _session.active && state.errorMessage == null) {
+      await loadProfiles();
+    }
   }
 
   Future<void> accept(ProviderQuote quote, {required bool consent}) async {
@@ -327,7 +445,7 @@ class CustomerQuotesCubit extends Cubit<CustomerQuotesState> {
           ),
           operation: CustomerQuotesOperation.idle,
           uncertain: false,
-          notice: 'marketplace.accepted_notice',
+          notice: 'bookings.confirmed',
         ),
       );
     });
@@ -364,6 +482,7 @@ class CustomerQuotesCubit extends Cubit<CustomerQuotesState> {
   }
 
   void _clear() {
+    _profileGeneration++;
     _pendingPublication = null;
     _pendingAcceptance = null;
     _acceptConsent = false;

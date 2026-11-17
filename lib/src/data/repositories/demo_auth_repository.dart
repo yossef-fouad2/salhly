@@ -13,7 +13,9 @@ class DemoAuthRepository implements AuthRepository {
       final email = role == UserRole.customer ? customerEmail : providerEmail;
       _accounts[email] = _DemoAccount(
         user: AppUser(
-          id: 'demo-${role.name}',
+          id: role == UserRole.customer
+              ? DemoMarketplaceStore.sampleCustomerId
+              : 'demo-provider',
           email: email,
           name: role == UserRole.customer ? 'Demo Customer' : 'Demo Provider',
           role: role,
@@ -32,6 +34,18 @@ class DemoAuthRepository implements AuthRepository {
       password: demoPassword,
       confirmed: true,
     );
+    for (final provider in DemoMarketplaceStore.maintenanceProviders) {
+      _accounts[provider.email] = _DemoAccount(
+        user: AppUser(
+          id: provider.id,
+          email: provider.email,
+          name: provider.name,
+          role: UserRole.provider,
+        ),
+        password: demoPassword,
+        confirmed: true,
+      );
+    }
   }
 
   static const customerEmail = 'customer@salahly.demo';

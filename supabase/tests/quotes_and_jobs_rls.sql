@@ -79,12 +79,30 @@ begin
 end;
 $function$;
 
+-- Only for the existing rollback-only constraint and pre-upgrade pagination
+-- fixtures below. Keep their original uniqueness/FK/history assertions intact
+-- while independently bypassing the new command gate, just like the old guards.
+-- This is never granted to an API role and is a no-op on --through m7/m8/m9.
+create function pg_temp.marketplace_dispatch_fixture_guards(p_relation text,p_enabled boolean)
+returns void language plpgsql security invoker set search_path = ''
+as $function$
+declare fixture_trigger record;
+begin
+  for fixture_trigger in select tgname from pg_catalog.pg_trigger
+    where tgrelid = ('public.' || p_relation)::regclass and tgname like 'zz_salahly_dispatch_%' and not tgisinternal loop
+    execute pg_catalog.format('alter table public.%I %s trigger %I',p_relation,
+      case when p_enabled then 'enable' else 'disable' end,fixture_trigger.tgname);
+  end loop;
+end;
+$function$;
+
 do $temp_grants$
 begin
   execute pg_catalog.format('grant usage on schema %I to authenticated, anon, service_role',
     (select nspname from pg_catalog.pg_namespace where oid = pg_catalog.pg_my_temp_schema()));
 end;
 $temp_grants$;
+revoke all on function pg_temp.marketplace_dispatch_fixture_guards(text,boolean) from public,anon,authenticated,service_role;
 grant execute on function pg_temp.marketplace_assert(boolean,text), pg_temp.marketplace_expect_error(text,text,text),
   pg_temp.marketplace_login(uuid), pg_temp.marketplace_keys(jsonb,text[],text),
   pg_temp.marketplace_request(uuid,jsonb,timestamptz), pg_temp.marketplace_quote_sql(uuid,jsonb)
@@ -479,6 +497,11 @@ select pg_temp.marketplace_login(pg_catalog.current_setting('marketplace_test.cu
 set local role authenticated;
 do $foreign_customer$
 begin
+  if pg_catalog.to_regprocedure('public.get_offer_provider_details(uuid,uuid[])') is not null then
+    perform pg_temp.marketplace_expect_error(pg_catalog.format(
+      'select public.get_offer_provider_details(%L,array[]::uuid[])',
+      pg_catalog.current_setting('marketplace_test.request_main')), 'P0001', 'marketplace.errors.access');
+  end if;
   perform pg_temp.marketplace_expect_error(pg_catalog.format('select public.get_customer_quotes(%L)',
     pg_catalog.current_setting('marketplace_test.request_main')),'P0001','marketplace.errors.not_found');
   perform pg_temp.marketplace_expect_error(pg_catalog.format('select public.accept_provider_quote(%L,5,true)',
@@ -499,6 +522,20 @@ declare
   limit_value integer;
 begin
   page := public.get_customer_quotes(request_id,null,null,1);
+  if pg_catalog.to_regprocedure('public.get_offer_provider_details(uuid,uuid[])') is not null then
+    next_page := public.get_offer_provider_details(request_id,
+      array[(page #>> '{quotes,0,provider_id}')::uuid]);
+    perform pg_temp.marketplace_assert(jsonb_array_length(next_page -> 'items') = 1,
+      'offer provider projection returns the requested quoting provider');
+    perform pg_temp.marketplace_keys(next_page #> '{items,0}',
+      array['provider_id','bio','service_areas','verified'],
+      'offer provider projection is an explicit public field allowlist without contacts credentials or fictional ratings');
+    perform pg_temp.marketplace_assert(next_page #> '{items,0,verified}' = 'true'::jsonb,
+      'offer verification is sourced from the latest actual credential status');
+    perform pg_temp.marketplace_assert(public.get_offer_provider_details(request_id,
+      array[pg_catalog.current_setting('marketplace_test.customer_b')::uuid]) -> 'items' = '[]'::jsonb,
+      'unrelated IDs cannot fetch profiles');
+  end if;
   next_page := public.get_customer_quotes(request_id,(page #>> '{quotes,0,created_at}')::timestamptz,(page #>> '{quotes,0,id}')::uuid,1);
   perform pg_temp.marketplace_assert(page -> 'has_more' = 'true'::jsonb and next_page -> 'has_more' = 'false'::jsonb
     and page #>> '{quotes,0,id}' = pg_catalog.current_setting('marketplace_test.quote_b')::jsonb ->> 'id'
@@ -831,15 +868,20 @@ $trusted_integrity$;
 
 -- Independently exercise uniqueness/FKs, not only friendly RPC/trigger checks.
 -- These rollback-only DDL table locks exclude other sessions during the bypass.
+select pg_temp.marketplace_dispatch_fixture_guards('provider_quotes',false);
 alter table public.provider_quotes disable trigger salahly_provider_quote_guard;
 select pg_temp.marketplace_expect_error(pg_catalog.format('update public.provider_quotes set status = ''accepted'' where id = %L',
   pg_catalog.current_setting('marketplace_test.quote_b')::jsonb ->> 'id'),'23505');
 alter table public.provider_quotes enable trigger salahly_provider_quote_guard;
+select pg_temp.marketplace_dispatch_fixture_guards('provider_quotes',true);
+select pg_temp.marketplace_dispatch_fixture_guards('job_status_history',false);
 alter table public.job_status_history disable trigger salahly_job_status_history_guard;
 select pg_temp.marketplace_expect_error(pg_catalog.format(
   'insert into public.job_status_history(job_id,from_status,status,actor_id,created_at) select job_id,from_status,status,actor_id,created_at from public.job_status_history where job_id = %L and status = ''selected''',
   pg_catalog.current_setting('marketplace_test.job')::jsonb ->> 'id'),'23505');
 alter table public.job_status_history enable trigger salahly_job_status_history_guard;
+select pg_temp.marketplace_dispatch_fixture_guards('job_status_history',true);
+select pg_temp.marketplace_dispatch_fixture_guards('service_jobs',false);
 alter table public.service_jobs disable trigger salahly_service_job_guard;
 alter table public.service_jobs disable trigger salahly_service_job_write;
 select pg_temp.marketplace_expect_error(pg_catalog.format(
@@ -859,6 +901,7 @@ select pg_temp.marketplace_expect_error(pg_catalog.format(
     'customer_id',pg_catalog.current_setting('marketplace_test.customer_b'))),'23503');
 alter table public.service_jobs enable trigger salahly_service_job_guard;
 alter table public.service_jobs enable trigger salahly_service_job_write;
+select pg_temp.marketplace_dispatch_fixture_guards('service_jobs',true);
 
 do $foreign_job_isolation$
 declare
@@ -932,6 +975,8 @@ set local role postgres;
 -- these pagination fixtures. Their future clock is only a deterministic sort key.
 create temporary table marketplace_page_fixtures (request_id uuid,quote_id uuid,job_id uuid) on commit drop;
 grant select on pg_temp.marketplace_page_fixtures to authenticated;
+select pg_temp.marketplace_dispatch_fixture_guards('request_marketplace_listings',false);
+select pg_temp.marketplace_dispatch_fixture_guards('provider_quotes',false);
 do $pagination_fixtures$
 declare
   customer uuid := pg_catalog.current_setting('marketplace_test.customer_a')::uuid;
@@ -958,6 +1003,8 @@ begin
   end loop;
 end;
 $pagination_fixtures$;
+select pg_temp.marketplace_dispatch_fixture_guards('request_marketplace_listings',true);
+select pg_temp.marketplace_dispatch_fixture_guards('provider_quotes',true);
 
 set local role authenticated;
 do $feed_and_quote_pagination$
@@ -994,6 +1041,13 @@ $feed_and_quote_pagination$;
 
 set local role postgres;
 select pg_temp.marketplace_login(pg_catalog.current_setting('marketplace_test.customer_a')::uuid);
+-- Preserve the 52 equal-time, initial-history rows as an explicitly PRE-UPGRADE
+-- legacy read fixture, not 52 new commitments through the guarded API. The new
+-- runner separately installs Phase2 over actually committed overlapping jobs.
+select pg_temp.marketplace_dispatch_fixture_guards('service_jobs',false);
+select pg_temp.marketplace_dispatch_fixture_guards('provider_quotes',false);
+select pg_temp.marketplace_dispatch_fixture_guards('service_requests',false);
+select pg_temp.marketplace_dispatch_fixture_guards('job_status_history',false);
 do $pagination_jobs$
 declare
   fixture record;
@@ -1009,6 +1063,10 @@ begin
   end loop;
 end;
 $pagination_jobs$;
+select pg_temp.marketplace_dispatch_fixture_guards('service_jobs',true);
+select pg_temp.marketplace_dispatch_fixture_guards('provider_quotes',true);
+select pg_temp.marketplace_dispatch_fixture_guards('service_requests',true);
+select pg_temp.marketplace_dispatch_fixture_guards('job_status_history',true);
 
 set local role authenticated;
 do $job_pagination$
@@ -1035,6 +1093,7 @@ $job_pagination$;
 set local role postgres;
 create temporary table marketplace_comparison_fixtures (quote_id uuid) on commit drop;
 grant select on pg_temp.marketplace_comparison_fixtures to authenticated;
+select pg_temp.marketplace_dispatch_fixture_guards('provider_quotes',false);
 do $comparison_fixtures$
 declare
   customer uuid := pg_catalog.current_setting('marketplace_test.customer_a')::uuid;
@@ -1070,6 +1129,7 @@ begin
   end loop;
 end;
 $comparison_fixtures$;
+select pg_temp.marketplace_dispatch_fixture_guards('provider_quotes',true);
 select pg_temp.marketplace_login(pg_catalog.current_setting('marketplace_test.customer_a')::uuid);
 set local role authenticated;
 do $comparison_pagination$
@@ -1126,6 +1186,7 @@ select pg_temp.marketplace_expect_error($probe$
 $probe$,'P0001','Unexpected accepted-quote uniqueness index. No changes have been committed.');
 select pg_temp.marketplace_expect_error($probe$
   do $drift$ begin
+    perform pg_temp.marketplace_dispatch_fixture_guards('service_jobs',false);
     alter table public.service_jobs disable trigger salahly_service_job_guard;
     update public.service_jobs set amount_minor = amount_minor + 1
       where id = (pg_catalog.current_setting('marketplace_test.job')::jsonb ->> 'id')::uuid;
@@ -1134,6 +1195,7 @@ select pg_temp.marketplace_expect_error($probe$
 $probe$,'P0001','Inconsistent persisted marketplace assignment/terms. No changes have been committed.');
 select pg_temp.marketplace_expect_error($probe$
   do $drift$ begin
+    perform pg_temp.marketplace_dispatch_fixture_guards('job_status_history',false);
     alter table public.job_status_history disable trigger salahly_job_status_history_guard;
     delete from public.job_status_history
       where job_id = (pg_catalog.current_setting('marketplace_test.job')::jsonb ->> 'id')::uuid and status = 'selected';

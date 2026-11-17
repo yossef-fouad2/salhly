@@ -15,6 +15,7 @@ import 'package:salahly/src/data/repositories/demo_auth_repository.dart';
 import 'package:salahly/src/data/repositories/service_request_repository.dart';
 import 'package:salahly/src/routing/app_routes.dart';
 import 'package:salahly/src/services/request_photo_picker.dart';
+import 'package:salahly/src/services/request_location_service.dart';
 import 'package:salahly/src/shared/motion/staggered_entrance.dart';
 import 'package:salahly/src/shared/widgets/app_button.dart';
 import 'package:salahly/src/shared/wrappers/state_wrapper.dart';
@@ -26,6 +27,8 @@ import 'package:salahly/src/ui/requests/service_request_history_page.dart';
 import 'package:salahly/src/ui/requests/service_request_location_step.dart';
 import 'package:salahly/src/ui/requests/service_request_problem_step.dart';
 import 'package:salahly/src/ui/requests/service_request_review_step.dart';
+import 'package:salahly/src/ui/marketplace/customer_quotes_page.dart';
+import 'package:go_router/go_router.dart';
 import 'package:salahly/src/utils/typedefs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -43,6 +46,15 @@ class _Picker extends RequestPhotoPicker {
   @override
   FutureEither<RequestPhotoInput?> pick() async =>
       right(RequestPhotoInput.fromBytes(_png));
+}
+
+class _Location extends RequestLocationService {
+  int calls = 0;
+  @override
+  FutureEither<RequestLocation> locate({bool Function()? isActive}) async {
+    calls++;
+    return right(const RequestLocation(city: 'Cairo', address: '12 Test Road'));
+  }
 }
 
 class _Repository extends ServiceRequestRepository {
@@ -76,11 +88,17 @@ class _Repository extends ServiceRequestRepository {
   @override
   FutureEither<ServiceRequestPage> loadRequests({
     required String userId,
+    String? applianceId,
     ServiceRequest? before,
     int limit = 20,
   }) {
     historyLoads++;
-    return super.loadRequests(userId: userId, before: before, limit: limit);
+    return super.loadRequests(
+      userId: userId,
+      applianceId: applianceId,
+      before: before,
+      limit: limit,
+    );
   }
 }
 
@@ -95,6 +113,7 @@ Future<DemoAuthRepository> _pumpApp(
   Brightness brightness = Brightness.light,
   bool reducedMotion = false,
   double textScale = 1,
+  RequestLocationService? locationService,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -127,12 +146,21 @@ Future<DemoAuthRepository> _pumpApp(
         authRepository: authRepository,
         serviceRequestRepository: repository,
         requestPhotoPicker: _Picker(),
+        requestLocationService: locationService,
         child: App(initialLocation: initialLocation),
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  await _settle(tester);
   return authRepository;
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var frame = 0; frame < 12; frame++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  }
+  await tester.pumpAndSettle();
 }
 
 Finder _key(String key) => find.byKey(ValueKey(key));
@@ -143,7 +171,7 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pump();
   await tester.ensureVisible(finder);
   await tester.tap(finder);
-  await tester.pumpAndSettle();
+  await _settle(tester);
 }
 
 Future<void> _enter(WidgetTester tester, String key, String value) async {
@@ -190,6 +218,26 @@ void _settledEntrance(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets('explicit location autofill displays and remains editable', (
+    tester,
+  ) async {
+    final location = _Location();
+    await _pumpApp(tester, locationService: location);
+    await _problem(tester);
+    await _next(tester);
+    expect(location.calls, 0);
+    final cubit = tester
+        .element(find.byType(ServiceRequestLocationStep))
+        .read<ServiceRequestFormCubit>();
+    cubit.setConsent(true);
+    await _tap(tester, _key('request-use-location'));
+    expect(location.calls, 1);
+    expect(find.text('Cairo'), findsOneWidget);
+    expect(find.text('12 Test Road'), findsOneWidget);
+    expect(cubit.state.draft.consent, isFalse);
+    await _enter(tester, 'request-address', '12 Test Road, apartment 4');
+    expect(cubit.state.draft.address, '12 Test Road, apartment 4');
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
@@ -217,7 +265,7 @@ void main() {
         initialLocation: AppRoutes.serviceRequests,
       );
       expect(find.text('A fresh start for your home'), findsOneWidget);
-      await _tap(tester, find.widgetWithText(AppButton, 'New request'));
+      await _tap(tester, find.widgetWithText(AppButton, 'Request a service'));
       await _problem(tester, photo: true);
       expect(repository.submissions, 0);
       await _next(tester);
@@ -227,18 +275,28 @@ void main() {
       expect(find.byType(ServiceRequestReviewStep), findsOneWidget);
       await _next(tester);
       expect(repository.submissions, 0);
-      expect(
-        find.text(
-          'Review the details and confirm location and photo storage before submitting.',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('requests.errors.consent'.tr()), findsOneWidget);
       await _consent(tester);
       await _next(tester);
       expect(repository.submissions, 1);
-      expect(find.byType(ServiceRequestDetailPage), findsOneWidget);
-      expect(find.text('Kitchen tap leaks'), findsOneWidget);
-      expect(find.text('Your request has been saved.'), findsOneWidget);
+      expect(find.byType(CustomerQuotesPage), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('marketplace-public-summary')),
+        findsNothing,
+      );
+      expect(find.text('requests.submitted_notice'.tr()), findsOneWidget);
+      final request = repository.demoStore.requests.values.single;
+      expect(
+        repository.demoStore.listings[request.id]?.summary,
+        request.description,
+      );
+      tester
+          .element(find.byType(CustomerQuotesPage))
+          .goNamed(
+            AppRouteNames.serviceRequestDetail,
+            pathParameters: {'requestId': request.id},
+          );
+      await _settle(tester);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(repository.downloads, 0);
@@ -364,7 +422,10 @@ void main() {
   ) async {
     await _pumpApp(tester, initialLocation: AppRoutes.home);
     await _tap(tester, find.text('Plumbing'));
-    await _tap(tester, find.widgetWithText(AppButton, 'Request this service'));
+    await _tap(
+      tester,
+      find.widgetWithText(AppButton, 'Request a service').last,
+    );
     expect(find.byType(ServiceRequestFormPage), findsOneWidget);
     expect(
       tester
@@ -429,7 +490,7 @@ void main() {
         _settledEntrance(tester);
         await _consent(tester);
         await _next(tester);
-        expect(find.byType(ServiceRequestDetailPage), findsOneWidget);
+        expect(find.byType(CustomerQuotesPage), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

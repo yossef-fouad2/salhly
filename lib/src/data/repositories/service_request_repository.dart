@@ -13,6 +13,7 @@ import '../../utils/typedefs.dart';
 import 'auth_repository.dart';
 import 'catalog_repository.dart';
 import 'demo_marketplace_store.dart';
+import 'maintenance_repository.dart';
 
 typedef _CheckCustomer = void Function();
 
@@ -23,11 +24,14 @@ class ServiceRequestRepository {
     DateTime Function()? now,
     this._timeout = const Duration(seconds: 30),
     DemoMarketplaceStore? demoStore,
+    MaintenanceRepository? maintenanceRepository,
   }) : _auth = authRepository,
+       _maintenance = maintenanceRepository,
        demoStore = demoStore ?? DemoMarketplaceStore(),
        _now = now ?? DateTime.now;
 
   final AuthRepository _auth;
+  final MaintenanceRepository? _maintenance;
   final SupabaseClient? _client;
   final DateTime Function() _now;
   final Duration _timeout;
@@ -45,6 +49,8 @@ class ServiceRequestRepository {
     'requests.errors.not_found',
     'requests.errors.conflict',
     'requests.errors.category',
+    'requests.errors.appliance',
+    'requests.errors.appliance_category',
     'requests.errors.title',
     'requests.errors.description',
     'requests.errors.city',
@@ -62,13 +68,18 @@ class ServiceRequestRepository {
 
   FutureEither<ServiceRequestPage> loadRequests({
     required String userId,
+    String? applianceId,
     ServiceRequest? before,
     int limit = 20,
   }) => _withCustomer(userId, (check) async {
+    if (applianceId != null && !ServiceRequestDraft.validId(applianceId)) {
+      throw const ServerFailure('requests.errors.appliance');
+    }
     if (limit < 1 ||
         limit > 50 ||
         (before != null &&
             (before.customerId != userId ||
+                (applianceId != null && before.applianceId != applianceId) ||
                 !ServiceRequestDraft.validId(before.id)))) {
       throw const ServerFailure('requests.errors.invalid_request');
     }
@@ -79,6 +90,8 @@ class ServiceRequestRepository {
               .where(
                 (request) =>
                     request.customerId == userId &&
+                    (applianceId == null ||
+                        request.applianceId == applianceId) &&
                     (before == null ||
                         request.createdAt.isBefore(before.createdAt) ||
                         (request.createdAt.isAtSameMomentAs(before.createdAt) &&
@@ -94,6 +107,7 @@ class ServiceRequestRepository {
           .from('service_requests')
           .select('*, photos:service_request_photos(*)')
           .eq('customer_id', userId);
+      if (applianceId != null) query = query.eq('appliance_id', applianceId);
       if (before != null) {
         final stamp = before.createdAt.toUtc().toIso8601String();
         query = query.or(
@@ -107,6 +121,10 @@ class ServiceRequestRepository {
           .timeout(_timeout);
       check();
       rows = data.map((json) => _record(json, userId)).toList();
+      if (applianceId != null &&
+          rows.any((request) => request.applianceId != applianceId)) {
+        throw const ServerFailure('requests.errors.invalid_request');
+      }
     }
     return ServiceRequestPage(
       items: rows.take(limit).toList(),
@@ -185,11 +203,49 @@ class ServiceRequestRepository {
       if (category == null) {
         throw const ServerFailure('requests.errors.category');
       }
+      if (draft.applianceId != null) {
+        final maintenance = _maintenance;
+        if (maintenance == null) {
+          throw const ServerFailure('requests.errors.appliances_load_failed');
+        }
+        final appliances = (await maintenance.appliances(userId: userId)).fold(
+          (_) => throw const ServerFailure(
+            'requests.errors.appliances_load_failed',
+          ),
+          (value) => value,
+        );
+        check();
+        final appliance = appliances
+            .where(
+              (item) =>
+                  item.id == draft.applianceId &&
+                  item.customerId == userId &&
+                  item.archivedAt == null,
+            )
+            .firstOrNull;
+        if (appliance == null) {
+          throw const ServerFailure('requests.errors.appliance');
+        }
+        final catalog = (await maintenance.catalog(userId: userId)).fold(
+          (_) => throw const ServerFailure(
+            'requests.errors.appliances_load_failed',
+          ),
+          (value) => value,
+        );
+        check();
+        if (!catalog.any(
+          (item) =>
+              item.type == appliance.type && item.categoryId == category.id,
+        )) {
+          throw const ServerFailure('requests.errors.appliance_category');
+        }
+      }
       final now = _now().toUtc();
       final request = ServiceRequest(
         id: draft.id,
         customerId: userId,
         categoryId: category.id,
+        applianceId: draft.applianceId,
         categoryNameEn: category.name('en'),
         categoryNameAr: category.name('ar'),
         categoryIconKey: category.iconKey,
@@ -251,6 +307,7 @@ class ServiceRequestRepository {
             params: {
               'p_request_id': draft.id,
               'p_category_id': draft.categoryId,
+              'p_appliance_id': ?draft.applianceId,
               'p_title': draft.title.trim(),
               'p_description': draft.description.trim(),
               'p_city': draft.city.trim(),
@@ -473,6 +530,7 @@ class ServiceRequestRepository {
     if (request.id != draft.id ||
         request.customerId != userId ||
         request.categoryId != draft.categoryId ||
+        request.applianceId != draft.applianceId ||
         request.title != draft.title.trim() ||
         request.description != draft.description.trim() ||
         request.city != draft.city.trim() ||

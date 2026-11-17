@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart' hide State;
 import 'package:salahly/src/app.dart';
 import 'package:salahly/src/data/models/marketplace.dart';
+import 'package:salahly/src/data/models/offer_provider.dart';
 import 'package:salahly/src/data/models/service_request.dart';
 import 'package:salahly/src/data/repositories/demo_auth_repository.dart';
 import 'package:salahly/src/data/repositories/service_request_repository.dart';
@@ -16,6 +17,7 @@ import 'package:salahly/src/shared/widgets/app_button.dart';
 import 'package:salahly/src/shared/wrappers/state_wrapper.dart';
 import 'package:salahly/src/ui/marketplace/customer_quotes_page.dart';
 import 'package:salahly/src/ui/marketplace/job_detail_page.dart';
+import 'package:salahly/src/ui/marketplace/jobs_page.dart';
 import 'package:salahly/src/ui/marketplace/provider_browse_page.dart';
 import 'package:salahly/src/ui/marketplace/provider_quote_page.dart';
 import 'package:salahly/src/ui/requests/service_request_detail_page.dart';
@@ -25,6 +27,55 @@ import 'package:salahly/src/utils/typedefs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'marketplace_ui_fakes.dart';
+
+class _LiveOffersUiRepository extends MarketplaceUiRepository {
+  _LiveOffersUiRepository(super.auth);
+  @override
+  bool get isDemo => false;
+}
+
+class _ProfileOffersRepository extends _LiveOffersUiRepository {
+  _ProfileOffersRepository(super.auth);
+  int profileLoads = 0;
+  bool fail = false;
+  bool sample = false;
+  Completer<void>? pending;
+  @override
+  FutureEither<List<OfferProvider>> loadOfferProviders(
+    String requestId, {
+    required String userId,
+    required Set<String> providerIds,
+  }) async {
+    profileLoads++;
+    expect(requestId, uiRequestId);
+    expect(providerIds, {uiProviderId});
+    await pending?.future;
+    if (fail) return left(const NetworkFailure('errors.network'));
+    return right([
+      OfferProvider(
+        id: uiProviderId,
+        bio: 'Repairs and maintenance biography.',
+        serviceAreas: const ['Cairo'],
+        verified: true,
+        sample: sample,
+      ),
+    ]);
+  }
+}
+
+class _SampleOffersUiRepository extends MarketplaceUiRepository {
+  _SampleOffersUiRepository(super.auth);
+  int generations = 0;
+  @override
+  FutureEither<CustomerQuoteBook> generateSampleOffers(
+    String requestId, {
+    required String userId,
+  }) async {
+    generations++;
+    book = uiBook(quotes: [uiQuote()]);
+    return right(book);
+  }
+}
 
 class _Translations extends AssetLoader {
   const _Translations();
@@ -85,13 +136,14 @@ Future<MarketplaceUiRepository> _pumpApp(
   Size size = const Size(390, 844),
   Brightness brightness = Brightness.light,
   double textScale = 1,
+  bool disableAnimations = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   tester.platformDispatcher.platformBrightnessTestValue = brightness;
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   tester.platformDispatcher.accessibilityFeaturesTestValue =
-      const FakeAccessibilityFeatures(disableAnimations: true);
+      FakeAccessibilityFeatures(disableAnimations: disableAnimations);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetViewInsets);
@@ -124,8 +176,16 @@ Future<MarketplaceUiRepository> _pumpApp(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  await _settle(tester);
   return marketplace;
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var frame = 0; frame < 12; frame++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  }
+  await tester.pumpAndSettle();
 }
 
 Finder _key(String key) => find.byKey(ValueKey(key));
@@ -181,6 +241,126 @@ void main() {
     await EasyLocalization.ensureInitialized();
   });
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets(
+    'offer identity uses initials and honest reviews; profile is real and batched',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = _ProfileOffersRepository(auth)
+        ..book = uiBook(quotes: [uiQuote()]);
+      await _pumpApp(tester, auth: auth, repository: repository);
+      final profile = find.byKey(const ValueKey('view-provider-$uiProviderId'));
+      await tester.scrollUntilVisible(profile, 300);
+      expect(find.text('Reviews unavailable'), findsOneWidget);
+      expect(find.text('SM'), findsOneWidget);
+      expect(find.text('Verified professional'), findsOneWidget);
+      expect(find.text('Sample professional (demo)'), findsNothing);
+      expect(find.byIcon(Icons.star), findsNothing);
+      await _tap(tester, profile);
+      expect(find.text('Repairs and maintenance biography.'), findsOneWidget);
+      expect(find.text('Cairo'), findsWidgets);
+      expect(repository.profileLoads, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('profile loading and error retry do not fabricate credentials', (
+    tester,
+  ) async {
+    final auth = DemoAuthRepository();
+    final repository = _ProfileOffersRepository(auth)
+      ..book = uiBook(quotes: [uiQuote()])
+      ..pending = Completer<void>()
+      ..fail = true;
+    await _pumpApp(tester, auth: auth, repository: repository);
+    final profile = find.byKey(const ValueKey('view-provider-$uiProviderId'));
+    await tester.scrollUntilVisible(profile, 300);
+    await tester.ensureVisible(profile);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(profile);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    repository.pending!.complete();
+    await _settle(tester);
+    expect(
+      find.text('Professional details are unavailable. Try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Verified professional'), findsNothing);
+    repository.fail = false;
+    repository.sample = true;
+    await tester.tap(find.text('Try again'));
+    await _settle(tester);
+    expect(find.text('Sample professional (demo)'), findsWidgets);
+    expect(find.text('Verified professional'), findsNothing);
+    expect(repository.profileLoads, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sample control is absent from live Offers', (tester) async {
+    final auth = DemoAuthRepository();
+    final repository = _LiveOffersUiRepository(auth)..book = uiBook();
+    await _pumpApp(tester, auth: auth, repository: repository);
+    expect(find.byKey(const ValueKey('generate-sample-offers')), findsNothing);
+    expect(find.textContaining('DEMO ONLY'), findsNothing);
+  });
+
+  testWidgets(
+    'offer profile tolerates Arabic large text and discards late data after logout',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = _ProfileOffersRepository(auth)
+        ..book = uiBook(quotes: [uiQuote()])
+        ..pending = Completer<void>();
+      await _pumpApp(
+        tester,
+        auth: auth,
+        repository: repository,
+        locale: const Locale('ar'),
+        size: const Size(320, 640),
+        brightness: Brightness.dark,
+        textScale: 2,
+      );
+      final profile = find.byKey(const ValueKey('view-provider-$uiProviderId'));
+      await tester.scrollUntilVisible(profile, 300);
+      await tester.ensureVisible(profile);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(profile);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await auth.logout();
+      await tester.pump();
+      repository.pending!.complete();
+      await _settle(tester);
+      expect(find.text('Repairs and maintenance biography.'), findsNothing);
+      expect(find.text('Sample Marketplace Provider'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('sample generation refreshes Offers without accepting', (
+    tester,
+  ) async {
+    final auth = DemoAuthRepository();
+    final repository = _SampleOffersUiRepository(auth)..book = uiBook();
+    await _pumpApp(tester, auth: auth, repository: repository);
+    final button = find.byKey(const ValueKey('generate-sample-offers'));
+    await _tap(tester, button);
+    await _settle(tester);
+    expect(repository.generations, 1);
+    expect(repository.book.job, isNull);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('accept-quote-$uiQuoteId')),
+      300,
+    );
+    expect(
+      find.byKey(const ValueKey('accept-quote-$uiQuoteId')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'publication uses blank separate fields and cannot skip consent',
@@ -278,7 +458,7 @@ void main() {
     await _tap(tester, _key('marketplace-save-quote'));
     expect(repository.drafts.single.amountMinor, 12550);
     expect(repository.drafts.single.durationMinutes, 90);
-    expect(find.text('Pending quote'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
     await _tap(tester, _key('marketplace-withdraw-quote'));
     await _tap(tester, _dialogButton('Withdraw quote'));
     expect(repository.withdrawals, hasLength(1));
@@ -302,8 +482,8 @@ void main() {
         .position
         .jumpTo(0);
     await tester.pumpAndSettle();
-    await _visible(tester, find.text('Pending quote'));
-    expect(find.text('Pending quote'), findsOneWidget);
+    await _visible(tester, find.text('Pending'));
+    expect(find.text('Pending'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -354,14 +534,14 @@ void main() {
         ..mutationFailure = const ServerFailure('marketplace.errors.conflict');
       await _pumpApp(tester, auth: auth, repository: repository);
       await _tap(tester, _key('accept-quote-$uiQuoteId'));
-      expect(find.text('Accept these exact terms?'), findsOneWidget);
+      expect(find.text('Confirm this booking?'), findsOneWidget);
       expect(
         find.textContaining(
-          'Photos stay owner-only; contact details and credentials',
+          'Photos stay private to me; contact details and credentials',
         ),
         findsOneWidget,
       );
-      await _tap(tester, _dialogButton('Accept and share details'));
+      await _tap(tester, _dialogButton('Confirm booking and share details'));
       expect(repository.acceptances.single.quote, same(quote));
       expect(repository.acceptances.single.quote.revision, 1);
       expect(
@@ -397,7 +577,7 @@ void main() {
       await _tap(tester, _key('request-open-quotes'));
       expect(find.byType(CustomerQuotesPage), findsOneWidget);
       await _tap(tester, _key('accept-quote-$uiQuoteId'));
-      await _tap(tester, _dialogButton('Accept and share details'));
+      await _tap(tester, _dialogButton('Confirm booking and share details'));
       await _tap(tester, _key('marketplace-open-assigned-job'));
       expect(find.byType(JobDetailPage), findsOneWidget);
       expect(find.text('Private building 27, apartment 9'), findsOneWidget);
@@ -406,9 +586,102 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(ServiceRequestDetailPage), findsOneWidget);
-      expect(find.text('Provider selected'), findsOneWidget);
+      expect(find.text('Professional selected'), findsOneWidget);
       expect(_key('cancel-service-request'), findsNothing);
       expect(requests.loads, greaterThanOrEqualTo(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final entry in [AppRoutes.home, AppRoutes.profile]) {
+    testWidgets('provider My jobs tolerates repeated taps from $entry', (
+      tester,
+    ) async {
+      await _pumpApp(
+        tester,
+        provider: true,
+        initialLocation: entry,
+        disableAnimations: false,
+      );
+      final openJobs = find.text('My jobs');
+      await _visible(tester, openJobs);
+      await tester.tap(openJobs);
+      await tester.tap(openJobs);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(JobsPage), findsOneWidget);
+      expect(find.text('Original private request title'), findsOneWidget);
+      for (var i = 0; i < 2; i++) {
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+      expect(find.byType(JobsPage), findsNothing);
+      expect(find.byType(NavigationDestination), findsNWidgets(3));
+    });
+  }
+
+  testWidgets('provider My jobs tolerates repeated job detail taps', (
+    tester,
+  ) async {
+    await _pumpApp(
+      tester,
+      provider: true,
+      initialLocation: AppRoutes.jobs,
+      disableAnimations: false,
+    );
+    final viewJob = find.widgetWithText(AppButton, 'View job');
+    await _visible(tester, viewJob);
+    await tester.tap(viewJob);
+    await tester.tap(viewJob);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(JobDetailPage), findsOneWidget);
+    expect(find.text('Private building 27, apartment 9'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(JobDetailPage), findsNothing);
+    expect(find.byType(JobsPage), findsOneWidget);
+    expect(find.text('Original private request title'), findsOneWidget);
+  });
+
+  testWidgets(
+    'provider My jobs removes private detail dialogs on account change',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = MarketplaceUiRepository(auth);
+      await _pumpApp(
+        tester,
+        auth: auth,
+        repository: repository,
+        provider: true,
+        initialLocation: AppRoutes.jobs,
+      );
+      await _tap(tester, find.widgetWithText(AppButton, 'View job'));
+      await _tap(tester, _key('job-action-in_progress'));
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      repository.pendingJob = Completer();
+      await auth.login(
+        email: DemoAuthRepository.providerEmail,
+        password: DemoAuthRepository.demoPassword,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Private building 27, apartment 9'), findsNothing);
+
+      repository.pendingJob!.complete(right(uiJob()));
+      await tester.pumpAndSettle();
+      expect(find.text('Private building 27, apartment 9'), findsNothing);
+      expect(repository.transitions, isEmpty);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(JobsPage), findsOneWidget);
+      expect(find.text('Original private request title'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -458,10 +731,7 @@ void main() {
       expect(repository.transitions.single.target, JobStatus.completed);
       expect(repository.job.history.last.actorId, uiCustomerId);
       expect(_key('job-action-completed'), findsNothing);
-      expect(
-        find.textContaining('The customer confirmed completion.'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('You confirmed completion.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

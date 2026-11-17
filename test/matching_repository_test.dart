@@ -92,73 +92,94 @@ void main() {
       );
     }
 
-    test('default samples are three honest discoveries but only one M7 quote account', () async {
-      expect(store.providers.keys, [_sampleId]);
-      expect(store.matchingProviders.keys.toSet(), {_newId, _experiencedId});
-      expect(store.matchingProfiles.keys.toSet(), {
-        _sampleId,
-        _newId,
-        _experiencedId,
-      });
-      expect(store.matchingProfiles[_sampleId]!.experienceYears, {
-        'demo-plumbing': 4,
-      });
-      expect(store.matchingProfiles[_experiencedId]!.experienceYears, {
-        'demo-plumbing': 10,
-      });
-      expect(store.matchingProfiles[_newId]!.experienceYears, isEmpty);
-      expect(store.matchingProfiles[_newId]!.latitude, isNull);
-      expect(store.matchingAvailability[_newId], isEmpty);
-      expect(store.providers.containsKey('demo-provider'), isFalse);
-      expect(store.matchingProfiles.containsKey('demo-provider'), isFalse);
-      expect(store.quotes, isEmpty);
-      expect(store.jobs, isEmpty);
-      for (final provider in [
-        ...store.providers.values,
-        ...store.matchingProviders.values,
-      ]) {
-        expect(provider.role, UserRole.provider);
-        expect(provider.skillIds, ['demo-plumbing']);
-        expect(provider.serviceAreas, ['Cairo']);
-      }
-      final demoAuth = DemoAuthRepository();
-      addTearDown(demoAuth.dispose);
-      for (final email in [
-        '$_newId@salahly.demo',
-        '$_experiencedId@salahly.demo',
-      ]) {
-        await fixture.failure(
-          demoAuth.login(
-            email: email,
-            password: DemoAuthRepository.demoPassword,
+    test(
+      'default plumbing discoveries retain only one plumbing quote account',
+      () async {
+        expect(store.providers.keys, [
+          _sampleId,
+          ...DemoMarketplaceStore.maintenanceProviders.map(
+            (provider) => provider.id,
           ),
-          'auth.invalid_credentials',
-        );
-      }
-      await publish();
-      for (final id in [_newId, _experiencedId]) {
-        auth.change(
-          AuthSession(
-            user: AppUser(
-              id: id,
-              email: '$id@example.test',
-              name: 'Discovery Fixture',
-              role: UserRole.provider,
-            ),
-          ),
-        );
+        ]);
         expect(
-          (await fixture.success(marketplace.loadFeed(userId: id))).eligible,
-          isFalse,
+          store.providers.entries
+              .where((entry) => entry.value.skillIds.contains('demo-plumbing'))
+              .map((entry) => entry.key),
+          [_sampleId],
         );
-        await fixture.failure(
-          marketplace.saveQuote(market.draft(), userId: id),
-          'marketplace.errors.not_found',
-        );
-      }
-      expect(store.quotes, isEmpty);
-      expect(store.jobs, isEmpty);
-    });
+        expect(store.providers.keys, isNot(contains(_newId)));
+        expect(store.providers.keys, isNot(contains(_experiencedId)));
+        expect(store.matchingProviders.keys.toSet(), {_newId, _experiencedId});
+        expect(store.matchingProfiles.keys.toSet(), {
+          _sampleId,
+          _newId,
+          _experiencedId,
+        });
+        expect(store.matchingProfiles[_sampleId]!.experienceYears, {
+          'demo-plumbing': 4,
+        });
+        expect(store.matchingProfiles[_experiencedId]!.experienceYears, {
+          'demo-plumbing': 10,
+        });
+        expect(store.matchingProfiles[_newId]!.experienceYears, isEmpty);
+        expect(store.matchingProfiles[_newId]!.latitude, isNull);
+        expect(store.matchingAvailability[_newId], isEmpty);
+        expect(store.providers.containsKey('demo-provider'), isFalse);
+        expect(store.matchingProfiles.containsKey('demo-provider'), isFalse);
+        expect(store.quotes, isEmpty);
+        expect(store.jobs, isEmpty);
+        for (final provider in [
+          store.providers[_sampleId]!,
+          ...store.matchingProviders.values,
+        ]) {
+          expect(provider.role, UserRole.provider);
+          expect(provider.skillIds, ['demo-plumbing']);
+          expect(
+            provider.serviceAreas,
+            identical(provider, store.providers[_sampleId])
+                ? ['Cairo', 'القاهرة']
+                : ['Cairo'],
+          );
+        }
+        final demoAuth = DemoAuthRepository();
+        addTearDown(demoAuth.dispose);
+        for (final email in [
+          '$_newId@salahly.demo',
+          '$_experiencedId@salahly.demo',
+        ]) {
+          await fixture.failure(
+            demoAuth.login(
+              email: email,
+              password: DemoAuthRepository.demoPassword,
+            ),
+            'auth.invalid_credentials',
+          );
+        }
+        await publish();
+        for (final id in [_newId, _experiencedId]) {
+          auth.change(
+            AuthSession(
+              user: AppUser(
+                id: id,
+                email: '$id@example.test',
+                name: 'Discovery Fixture',
+                role: UserRole.provider,
+              ),
+            ),
+          );
+          expect(
+            (await fixture.success(marketplace.loadFeed(userId: id))).eligible,
+            isFalse,
+          );
+          await fixture.failure(
+            marketplace.saveQuote(market.draft(), userId: id),
+            'marketplace.errors.not_found',
+          );
+        }
+        expect(store.quotes, isEmpty);
+        expect(store.jobs, isEmpty);
+      },
+    );
 
     test('real demo customer publishes separately from private city and sample opts out/re-enables', () async {
       final demoAuth = DemoAuthRepository();
@@ -1006,13 +1027,19 @@ void main() {
 
     test('RPC authorization is bound to the checked SDK session rather than a shared header', () async {
       await actAs(fixture.provider);
-      backend.client.rest.headers['Authorization'] = 'Bearer another-account-token';
-      await fixture.success(repository.saveProfile(fixture.draft(), userId: fixture.providerId));
+      backend.client.rest.headers['Authorization'] =
+          'Bearer another-account-token';
+      await fixture.success(
+        repository.saveProfile(fixture.draft(), userId: fixture.providerId),
+      );
       expect(
         backend.rpc('save_provider_matching_profile').single.authorization,
         'Bearer test-token-${fixture.providerId}',
       );
-      expect(backend.client.rest.headers['Authorization'], 'Bearer another-account-token');
+      expect(
+        backend.client.rest.headers['Authorization'],
+        'Bearer another-account-token',
+      );
     });
 
     for (final mode in MatchMode.values) {

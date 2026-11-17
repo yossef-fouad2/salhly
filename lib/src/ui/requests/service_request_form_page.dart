@@ -1,8 +1,11 @@
 import '../../data/models/user_model.dart';
 import '../../data/repositories/catalog_repository.dart';
+import '../../data/repositories/maintenance_repository.dart';
+import '../../data/repositories/marketplace_repository.dart';
 import '../../data/repositories/service_request_repository.dart';
 import '../../imports/imports.dart';
 import '../../services/request_photo_picker.dart';
+import '../../services/request_location_service.dart';
 import '../../shared/motion/app_motion.dart';
 import '../../shared/motion/staggered_entrance.dart';
 import '../../shared/widgets/demo_banner.dart';
@@ -17,11 +20,13 @@ class ServiceRequestFormPage extends StatelessWidget {
     super.key,
     required this.userId,
     this.initialCategoryId,
+    this.initialApplianceId,
     this.initialCity = '',
   });
 
   final String userId;
   final String? initialCategoryId;
+  final String? initialApplianceId;
   final String initialCity;
 
   @override
@@ -31,7 +36,12 @@ class ServiceRequestFormPage extends StatelessWidget {
       repository: context.read<ServiceRequestRepository>(),
       catalog: context.read<CatalogRepository>(),
       photoPicker: context.read<RequestPhotoPicker>(),
+      locationService: context.read<RequestLocationService>(),
+      maintenanceRepository: context.read<MaintenanceRepository>(),
+      marketplaceRepository: context.read<MarketplaceRepository>(),
+      session: context.read<SessionBloc>(),
       initialCategoryId: initialCategoryId,
+      initialApplianceId: initialApplianceId,
       initialCity: initialCity,
     )..load(),
     child: _RequestFormView(userId: userId),
@@ -73,7 +83,7 @@ class _RequestFormViewState extends State<_RequestFormView> {
     if (!state.hasUnsavedChanges || _allowExit) return _back();
     if (_askingToLeave) return;
     _askingToLeave = true;
-    final pending = state.outcomeUncertain;
+    final pending = state.outcomeUncertain || state.saved != null;
     final leave = await context.showAppDialog<bool>(
       builder: (context) => AlertDialog(
         title: Text(
@@ -125,7 +135,7 @@ class _RequestFormViewState extends State<_RequestFormView> {
         step: cubit.state.step,
         operation: cubit.state.operation,
         dirty: cubit.state.hasUnsavedChanges,
-        uncertain: cubit.state.outcomeUncertain,
+        uncertain: cubit.state.outcomeUncertain || cubit.state.saved != null,
         error: cubit.state.errorMessage,
       ),
     );
@@ -148,10 +158,11 @@ class _RequestFormViewState extends State<_RequestFormView> {
           previous.submitted != current.submitted ||
           previous.errorMessage != current.errorMessage,
       listener: (context, state) {
+        if (!_authorized(context.read<SessionBloc>().state)) return;
         if (state.submitted != null) {
           context.showSuccessSnackBar('requests.submitted_notice'.tr());
           context.replaceNamed(
-            AppRouteNames.serviceRequestDetail,
+            AppRouteNames.requestQuotes,
             pathParameters: {'requestId': state.submitted!.id},
           );
         } else if (state.errorMessage != null) {

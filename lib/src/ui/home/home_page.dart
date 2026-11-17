@@ -12,6 +12,7 @@ import 'package:salahly/src/shared/motion/app_motion.dart';
 import 'package:salahly/src/shared/motion/pressable_scale.dart';
 import 'package:salahly/src/shared/motion/staggered_entrance.dart';
 import 'package:salahly/src/shared/widgets/app_button.dart';
+import 'package:salahly/src/shared/widgets/app_card.dart';
 import 'package:salahly/src/shared/widgets/app_empty_state.dart';
 import 'package:salahly/src/shared/widgets/app_loading.dart';
 import 'package:salahly/src/shared/widgets/app_text_field.dart';
@@ -109,24 +110,20 @@ class _HomeViewState extends State<_HomeView> {
                     ],
                   ),
                   SizedBox(height: AppSpacing.sm),
-                  Text(
-                    (isProvider
-                            ? 'home.provider_title'
-                            : 'home.discovery_title')
-                        .tr(),
-                    style: context.textTheme.displaySmall,
-                  ),
-                  SizedBox(height: AppSpacing.sm),
-                  Text(
-                    (isProvider
-                            ? 'home.provider_subtitle'
-                            : 'home.customer_subtitle')
-                        .tr(),
-                    style: context.textTheme.bodyLarge?.copyWith(
-                      color: context.colors.onSurfaceVariant,
+                  if (isProvider) ...[
+                    Text(
+                      'home.provider_title'.tr(),
+                      style: context.textTheme.displaySmall,
                     ),
-                  ),
-                  SizedBox(height: AppSpacing.lg),
+                    SizedBox(height: AppSpacing.sm),
+                    Text(
+                      'home.provider_subtitle'.tr(),
+                      style: context.textTheme.bodyLarge?.copyWith(
+                        color: context.colors.onSurfaceVariant,
+                      ),
+                    ),
+                    SizedBox(height: AppSpacing.lg),
+                  ],
                   _DiscoveryCard(
                     isProvider: isProvider,
                     onPressed: isProvider
@@ -138,12 +135,24 @@ class _HomeViewState extends State<_HomeView> {
                           ),
                     onBrowse: isProvider ? null : _browseServices,
                   ),
-                  SizedBox(height: AppSpacing.md),
-                  Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    children: [
-                      if (isProvider) ...[
+                  if (!isProvider) ...[
+                    SizedBox(height: AppSpacing.xl),
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        'home.management_title'.tr(),
+                        style: context.textTheme.titleLarge,
+                      ),
+                    ),
+                    SizedBox(height: AppSpacing.md),
+                    const _HomeManagementGrid(),
+                  ],
+                  if (isProvider) ...[
+                    SizedBox(height: AppSpacing.md),
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: [
                         AppButton(
                           label: 'marketplace.browse_requests'.tr(),
                           variant: ButtonVariant.outline,
@@ -159,24 +168,34 @@ class _HomeViewState extends State<_HomeView> {
                           onPressed: () =>
                               context.pushNamed(AppRouteNames.providerQuotes),
                         ),
-                      ] else
                         AppButton(
-                          label: 'requests.history_title'.tr(),
+                          key: const ValueKey('open-inspection-dispatch'),
+                          label: 'dispatch.provider_open'.tr(),
                           variant: ButtonVariant.outline,
-                          prefixIcon: const Icon(Icons.receipt_long_outlined),
+                          prefixIcon: const Icon(Icons.person_search_outlined),
+                          onPressed: () => context.pushNamed(
+                            AppRouteNames.inspectionDispatch,
+                          ),
+                        ),
+                        AppButton(
+                          label: 'marketplace.jobs'.tr(),
+                          variant: ButtonVariant.outline,
+                          prefixIcon: const Icon(
+                            Icons.home_repair_service_outlined,
+                          ),
                           onPressed: () =>
-                              context.pushNamed(AppRouteNames.serviceRequests),
+                              context.pushNamed(AppRouteNames.jobs),
                         ),
-                      AppButton(
-                        label: 'marketplace.jobs'.tr(),
-                        variant: ButtonVariant.outline,
-                        prefixIcon: const Icon(
-                          Icons.home_repair_service_outlined,
+                        AppButton(
+                          label: 'maintenance.pricing.open'.tr(),
+                          variant: ButtonVariant.outline,
+                          prefixIcon: const Icon(Icons.price_change_outlined),
+                          onPressed: () =>
+                              context.pushNamed(AppRouteNames.providerPricing),
                         ),
-                        onPressed: () => context.pushNamed(AppRouteNames.jobs),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ],
                   SizedBox(height: AppSpacing.xl),
                   Row(
                     key: _servicesKey,
@@ -286,72 +305,72 @@ class _HomeViewState extends State<_HomeView> {
                       );
                     },
                   ),
-                  SizedBox(height: AppSpacing.xl),
-                  Card(
-                    color: context.colors.surfaceContainerLow,
-                    child: Padding(
-                      padding: EdgeInsets.all(AppSpacing.lg),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'home.coming_next'.tr(),
-                            style: context.textTheme.labelSmall?.copyWith(
-                              color: context.colors.secondary,
-                              letterSpacing: 1.4,
-                            ),
-                          ),
-                          SizedBox(height: AppSpacing.sm),
-                          Text(
-                            'home.how_title'.tr(),
-                            style: context.textTheme.titleLarge,
-                          ),
-                          SizedBox(height: AppSpacing.ms),
-                          for (final (index, step) in const [
-                            'home.step_request',
-                            'home.step_quotes',
-                            'home.step_choose',
-                          ].indexed)
-                            Padding(
-                              padding: EdgeInsets.symmetric(
-                                vertical: AppSpacing.sm,
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    width: 32,
-                                    height: 32,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color:
-                                          context.colors.surfaceContainerLowest,
-                                      borderRadius: AppBorders.sm,
-                                    ),
-                                    child: Text(
-                                      '${index + 1}'.padLeft(2, '0'),
-                                      style: context.textTheme.labelMedium,
-                                    ),
-                                  ),
-                                  SizedBox(width: AppSpacing.ms),
-                                  Expanded(child: Text(step.tr())),
-                                ],
+                  if (isProvider) ...[
+                    SizedBox(height: AppSpacing.xl),
+                    Card(
+                      color: context.colors.surfaceContainerLow,
+                      child: Padding(
+                        padding: EdgeInsets.all(AppSpacing.lg),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'home.coming_next'.tr(),
+                              style: context.textTheme.labelSmall?.copyWith(
+                                color: context.colors.secondary,
+                                letterSpacing: 1.4,
                               ),
                             ),
-                          SizedBox(height: AppSpacing.ms),
-                          Text(
-                            (user.role == UserRole.provider
-                                    ? 'home.provider_next'
-                                    : 'home.category_soon')
-                                .tr(),
-                            style: context.textTheme.bodySmall?.copyWith(
-                              color: context.colors.onSurfaceVariant,
+                            SizedBox(height: AppSpacing.sm),
+                            Text(
+                              'home.how_title'.tr(),
+                              style: context.textTheme.titleLarge,
                             ),
-                          ),
-                        ],
+                            SizedBox(height: AppSpacing.ms),
+                            for (final (index, step) in const [
+                              'home.step_request',
+                              'home.step_quotes',
+                              'home.step_choose',
+                            ].indexed)
+                              Padding(
+                                padding: EdgeInsets.symmetric(
+                                  vertical: AppSpacing.sm,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      width: 32,
+                                      height: 32,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: context
+                                            .colors
+                                            .surfaceContainerLowest,
+                                        borderRadius: AppBorders.sm,
+                                      ),
+                                      child: Text(
+                                        '${index + 1}'.padLeft(2, '0'),
+                                        style: context.textTheme.labelMedium,
+                                      ),
+                                    ),
+                                    SizedBox(width: AppSpacing.ms),
+                                    Expanded(child: Text(step.tr())),
+                                  ],
+                                ),
+                              ),
+                            SizedBox(height: AppSpacing.ms),
+                            Text(
+                              'home.provider_next'.tr(),
+                              style: context.textTheme.bodySmall?.copyWith(
+                                color: context.colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                   SizedBox(height: AppSpacing.md),
                 ],
               ),
@@ -359,6 +378,131 @@ class _HomeViewState extends State<_HomeView> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _HomeManagementGrid extends StatelessWidget {
+  const _HomeManagementGrid();
+
+  static const _destinations = [
+    (
+      key: 'home-bookings',
+      title: 'bookings.title',
+      description: 'home.bookings_description',
+      icon: Icons.event_available_outlined,
+      route: AppRouteNames.jobs,
+    ),
+    (
+      key: 'home-requests',
+      title: 'requests.history_title',
+      description: 'home.requests_description',
+      icon: Icons.receipt_long_outlined,
+      route: AppRouteNames.serviceRequests,
+    ),
+    (
+      key: 'home-appliances',
+      title: 'maintenance.appliances.title',
+      description: 'home.appliances_description',
+      icon: Icons.kitchen_outlined,
+      route: AppRouteNames.customerAppliances,
+    ),
+    (
+      key: 'open-inspection-dispatch',
+      title: 'dispatch.title',
+      description: 'home.inspections_description',
+      icon: Icons.manage_search_outlined,
+      route: AppRouteNames.inspectionDispatch,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final cards = [
+      for (final destination in _destinations)
+        Semantics(
+          key: ValueKey(destination.key),
+          button: true,
+          child: AppCard(
+            onTap: () => context.pushNamed(destination.route),
+            padding: EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: context.colors.primaryContainer,
+                        borderRadius: AppBorders.md,
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.all(AppSpacing.sm),
+                        child: Icon(
+                          destination.icon,
+                          color: context.colors.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    ExcludeSemantics(
+                      child: Icon(
+                        Icons.arrow_forward_rounded,
+                        size: 18,
+                        color: context.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: AppSpacing.ms),
+                Text(
+                  destination.title.tr(),
+                  style: context.textTheme.titleMedium,
+                ),
+                SizedBox(height: AppSpacing.xs),
+                Text(
+                  destination.description.tr(),
+                  style: context.textTheme.bodySmall?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        if (constraints.maxWidth < 280 || textScale > 1.4) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (index, card) in cards.indexed) ...[
+                if (index > 0) SizedBox(height: AppSpacing.ms),
+                card,
+              ],
+            ],
+          );
+        }
+        return Column(
+          children: [
+            for (var index = 0; index < cards.length; index += 2) ...[
+              if (index > 0) SizedBox(height: AppSpacing.ms),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: cards[index]),
+                    SizedBox(width: AppSpacing.ms),
+                    Expanded(child: cards[index + 1]),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -377,12 +521,18 @@ class _DiscoveryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         borderRadius: AppBorders.card,
         gradient: LinearGradient(
           begin: AlignmentDirectional.topStart,
           end: AlignmentDirectional.bottomEnd,
-          colors: [AppPalettes.ink, Color(0xFF24334D)],
+          colors: [
+            AppPalettes.ink,
+            Color.alphaBlend(
+              AppPalettes.onInk.withValues(alpha: 0.1),
+              AppPalettes.ink,
+            ),
+          ],
         ),
       ),
       child: ClipRRect(
@@ -398,7 +548,7 @@ class _DiscoveryCard extends StatelessWidget {
                       ? Icons.handyman_rounded
                       : Icons.home_repair_service_rounded,
                   size: 190,
-                  color: Colors.white.withValues(alpha: 0.05),
+                  color: AppPalettes.onInk.withValues(alpha: 0.05),
                 ),
               ),
             ),
@@ -414,7 +564,7 @@ class _DiscoveryCard extends StatelessWidget {
                         color: AppPalettes.amber,
                         size: 18,
                       ),
-                      const SizedBox(width: 8),
+                      SizedBox(width: AppSpacing.sm),
                       Expanded(
                         child: Text(
                           (isProvider
@@ -427,45 +577,54 @@ class _DiscoveryCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (!isProvider)
-                        IconButton(
-                          tooltip: 'requests.history_title'.tr(),
-                          onPressed: () =>
-                              context.pushNamed(AppRouteNames.serviceRequests),
-                          icon: const Icon(
-                            Icons.receipt_long_outlined,
-                            color: Colors.white,
-                          ),
-                        ),
                     ],
                   ),
                   SizedBox(height: AppSpacing.md),
-                  Text(
-                    (isProvider
-                            ? 'home.provider_card_title'
-                            : 'home.discovery_card_title')
-                        .tr(),
-                    style: context.textTheme.headlineSmall?.copyWith(
-                      color: Colors.white,
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      (isProvider
+                              ? 'home.provider_card_title'
+                              : 'home.discovery_title')
+                          .tr(),
+                      style:
+                          (isProvider
+                                  ? context.textTheme.headlineSmall
+                                  : context.textTheme.headlineMedium)
+                              ?.copyWith(color: AppPalettes.onInk),
                     ),
                   ),
                   SizedBox(height: AppSpacing.sm),
                   Text(
                     (isProvider
                             ? 'home.provider_card_body'
-                            : 'home.discovery_card_body')
+                            : 'home.customer_subtitle')
                         .tr(),
                     style: context.textTheme.bodyMedium?.copyWith(
-                      color: const Color(0xFFD0D9E7),
+                      color: AppPalettes.onInk.withValues(alpha: 0.85),
                     ),
                   ),
                   SizedBox(height: AppSpacing.lg),
+                  if (!isProvider) ...[
+                    Text(
+                      'home.discovery_card_body'.tr(),
+                      style: context.textTheme.bodyMedium?.copyWith(
+                        color: AppPalettes.onInk,
+                      ),
+                    ),
+                    SizedBox(height: AppSpacing.ms),
+                  ],
                   Wrap(
                     spacing: AppSpacing.sm,
                     runSpacing: AppSpacing.sm,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       AppButton(
+                        key: ValueKey(
+                          isProvider
+                              ? 'home-provider-setup'
+                              : 'home-request-service',
+                        ),
                         label:
                             (isProvider
                                     ? 'provider.open'
@@ -483,9 +642,10 @@ class _DiscoveryCard extends StatelessWidget {
                       ),
                       if (onBrowse != null)
                         TextButton(
+                          key: const ValueKey('home-explore-services'),
                           onPressed: onBrowse,
                           style: TextButton.styleFrom(
-                            foregroundColor: Colors.white,
+                            foregroundColor: AppPalettes.onInk,
                           ),
                           child: Text('home.browse_services'.tr()),
                         ),

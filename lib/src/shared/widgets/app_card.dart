@@ -114,7 +114,12 @@ class AppCard extends StatelessWidget {
           : null,
       child: Material(
         color: cardColor,
-        shape: const RoundedRectangleBorder(borderRadius: AppBorders.card),
+        shape:
+            context.theme.cardTheme.shape ??
+            RoundedRectangleBorder(
+              borderRadius: AppBorders.card,
+              side: BorderSide(color: cs.outlineVariant),
+            ),
         clipBehavior: Clip.antiAlias,
         child: onTap != null
             ? InkWell(

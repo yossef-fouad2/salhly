@@ -21,6 +21,10 @@ const migrations = [
   '202610310001_service_requests.sql',
   '202611090001_quotes_and_jobs.sql',
   '202611110001_smart_matching.sql',
+  '202611130001_maintenance_foundation.sql',
+  '202611140001_inspection_dispatch.sql',
+  '202611150001_customer_appliance_requests.sql',
+  '202611160001_offer_provider_details.sql',
 ];
 const suites = [
   ['foundation_rls.sql', 'PASS: all Salahly foundation checks passed'],
@@ -28,6 +32,9 @@ const suites = [
   ['service_requests_rls.sql', 'PASS: all Salahly service request authorization/Storage SQL checks passed'],
   ['quotes_and_jobs_rls.sql', 'PASS: all Salahly quotes and jobs'],
   ['smart_matching_rls.sql', 'PASS: all Salahly smart matching'],
+  ['maintenance_foundation_rls.sql', 'PASS: all Salahly maintenance foundation'],
+  ['inspection_dispatch_rls.sql', 'PASS: all Salahly inspection dispatch'],
+  ['customer_appliance_requests_rls.sql', 'PASS: all Salahly customer appliance request'],
 ];
 
 // Deliberately a SQL stand-in, not an Auth/Storage service emulator. Generated
@@ -164,29 +171,135 @@ async function availablePort() {
   return port;
 }
 
+async function retainMaintenanceFixtures(client) {
+  // These are explicitly synthetic, committed only in this disposable database.
+  // Rollback-suite rows alone cannot prove retained publication/history replay.
+  await client.query(String.raw`
+    do $m9_replay$
+    declare
+      customer uuid := gen_random_uuid();
+      provider uuid := gen_random_uuid();
+      card uuid := gen_random_uuid();
+      appliance uuid := gen_random_uuid();
+      category_ids uuid[];
+      document text;
+      submitted jsonb;
+    begin
+      select array_agg(id order by id) into category_ids from public.service_categories
+        where slug in ('appliance_repair','air_conditioning');
+      insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at) values
+        (customer,'authenticated','authenticated','m9-replay-' || customer || '@example.invalid',
+          '{"provider":"email","providers":["email"]}', '{"full_name":"M9 Replay Customer","role":"customer"}',now(),now()),
+        (provider,'authenticated','authenticated','m9-replay-' || provider || '@example.invalid',
+          '{"provider":"email","providers":["email"]}', '{"full_name":"M9 Replay Provider","role":"provider"}',now(),now());
+      perform set_config('request.jwt.claim.sub',provider::text,true);
+      set local role authenticated;
+      perform public.save_provider_onboarding(provider,'Synthetic maintenance replay fixture, not a live provider.',
+        category_ids,array['Cairo'],'[{"weekday":1,"start_minute":480,"end_minute":1080}]');
+      set local role postgres;
+      document := provider || '/' || replace(gen_random_uuid()::text,'-','') || '.jpg';
+      insert into storage.objects(bucket_id,name,owner_id,metadata)
+        values('provider-verification',document,provider::text,'{"mimetype":"image/jpeg","size":1}');
+      set local role authenticated;
+      submitted := public.submit_provider_verification(provider,document,true);
+      set local role postgres;
+      perform public.review_provider_verification((submitted #>> '{verification,id}')::uuid,'verified',null,'isolated-m9-replay-fixture');
+      set local role authenticated;
+      perform public.save_provider_rate_card(card,gen_random_uuid(),0,'washing_machine',' cairo ',12500,
+        'Synthetic inspection only.','Replacement parts excluded.',
+        '[{"scope_code":"washing_machine_drain_service","min_amount_minor":10000,"max_amount_minor":30000}]');
+      perform public.publish_provider_rate_card(card,gen_random_uuid(),1);
+      perform public.save_provider_rate_card(card,gen_random_uuid(),2,'washing_machine','Cairo',22500,
+        'Synthetic revised inspection.','Replacement parts excluded.',
+        '[{"scope_code":"washing_machine_pump_replacement","min_amount_minor":20000,"max_amount_minor":50000}]');
+      perform public.publish_provider_rate_card(card,gen_random_uuid(),3,365);
+      perform public.withdraw_provider_rate_card(card,gen_random_uuid(),4);
+      perform set_config('request.jwt.claim.sub',customer::text,true);
+      perform public.save_customer_appliance(appliance,gen_random_uuid(),0,'washing_machine','Archived synthetic appliance',
+        null,null,date '2020-01-01',date '2021-01-01');
+      perform public.archive_customer_appliance(appliance,gen_random_uuid(),1);
+      perform public.save_customer_appliance(gen_random_uuid(),gen_random_uuid(),0,'air_conditioner','Active synthetic appliance');
+      set local role postgres;
+      if (select count(*) from public.provider_rate_versions where card_id = card) <> 2
+        or (select count(*) from public.provider_rate_version_scopes s join public.provider_rate_versions v on v.id = s.version_id where v.card_id = card) <> 2
+        or (select count(*) from public.customer_appliances where customer_id = customer) <> 2
+        or (select count(*) from public.maintenance_operations where owner_id in (provider,customer)) <> 8
+        or exists(select 1 from public.maintenance_write_commands) then
+        raise exception 'FAIL: populated M9 replay fixtures';
+      end if;
+    end; $m9_replay$;
+  `);
+  console.log('PASS M9 populated replay fixtures: active/archived appliances, two immutable versions/scope children, withdrawn head, eight retained operation results.');
+}
+
+async function verifyMaintenanceDrift(client, migration) {
+  for (const [label, ddl] of [
+    ['extra column', 'alter table public.provider_rate_versions add column unauthorized_terms text'],
+    ['extra permissive policy', 'create policy unauthorized_rate_access on public.provider_rate_cards for all to public using(true) with check(true)'],
+    ['weakened price constraint', 'alter table public.provider_rate_version_scopes drop constraint provider_rate_version_scopes_price_check; alter table public.provider_rate_version_scopes add constraint provider_rate_version_scopes_price_check check(true)'],
+    ['missing owner FK', 'alter table public.customer_appliances drop constraint customer_appliances_customer_id_fkey'],
+  ]) {
+    const before = await snapshot(client);
+    await client.query('begin');
+    try {
+      await client.query(ddl);
+      let rejected;
+      try { await client.query(migration.source); } catch (error) { rejected = error; }
+      assert(rejected, `M9 whole-file replay must reject ${label}`);
+      assert.equal(rejected.code, 'P0001', label);
+      assert.equal(rejected.message, 'maintenance.errors.invalid', label);
+    } finally {
+      await client.query('rollback');
+    }
+    assert.deepEqual(await snapshot(client), before, `M9 ${label} rejection preserves every stored row`);
+    console.log(`PASS M9 whole-file drift rejection: ${label}, no committed changes.`);
+  }
+}
+
+async function verifyInspectionDrift(client, migration) {
+  for (const [label, ddl] of [
+    ['extra offer column', 'alter table public.inspection_offers add column unauthorized_terms text'],
+    ['permissive presence policy', 'create policy unauthorized_presence on public.provider_inspection_presence for select to public using(true)'],
+    ['weakened capacity binding', 'alter table public.provider_work_capacity drop constraint provider_work_capacity_binding_check; alter table public.provider_work_capacity add constraint provider_work_capacity_binding_check check(true)'],
+    ['missing request owner FK', 'alter table public.inspection_requests drop constraint inspection_requests_customer_id_fkey'],
+    ['disabled inspection guard', 'alter table public.inspection_offers disable trigger salahly_inspection_record_guard'],
+  ]) {
+    const before = await snapshot(client);
+    await client.query('begin');
+    try {
+      await client.query(ddl);
+      await assert.rejects(client.query(migration.source), (error) => error.code === 'P0001' && error.message === 'dispatch.errors.unavailable');
+    } finally {
+      await client.query('rollback');
+    }
+    assert.deepEqual(await snapshot(client), before, `Phase2 ${label} rejection preserves all rows`);
+    console.log(`PASS Phase2 whole-file drift rejection: ${label}, no committed changes.`);
+  }
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     deps: { type: 'string' },
-    through: { type: 'string', default: 'm8' },
+    through: { type: 'string', default: 'm11' },
     suite: { type: 'string', multiple: true },
     concurrency: { type: 'boolean', default: false },
     verbose: { type: 'boolean', default: false },
     help: { type: 'boolean', default: false },
   } });
   if (values.help) {
-    console.log('Usage: node supabase/tests/run_local.mjs --deps <external npm prefix> [--through m6|m7|m8] [--suite <filename> ...] [--concurrency] [--verbose]');
+    console.log('Usage: node supabase/tests/run_local.mjs --deps <external npm prefix> [--through m6|m7|m8|m9|m10|m11] [--suite <filename> ...] [--concurrency] [--verbose]');
     console.log('External-only setup: npm install --prefix <external npm prefix> --ignore-scripts --no-audit --no-fund embedded-postgres@18.6.0-beta.19 pg@8.23.1');
-    console.log('Default: M8 fresh + ordered migration replay, all five rollback suites in both phases.');
-    console.log('--through m6/m7 explicitly verifies only the first three/four milestones.');
+    console.log('Default: M11 customer appliance requests fresh + ordered migration replay, all eight rollback suites in both phases.');
+    console.log('--through m6/m7/m8 preserves the earlier three/four/five-migration prefixes.');
     console.log('--suite explicitly selects a subset of the known rollback suites; omitted means all.');
     console.log('--concurrency additionally commits synthetic fixtures inside the disposable local database.');
     console.log('No remote connection or existing-cluster mode. PostgreSQL children stop before exit.');
     return;
   }
   assert(values.deps, '--deps must name the external npm installation prefix');
-  assert(['m6', 'm7', 'm8'].includes(values.through), '--through must be m6, m7, or m8');
-  assert(!values.concurrency || values.through !== 'm6', '--concurrency requires M7 or M8');
-  const count = values.through === 'm6' ? 3 : values.through === 'm7' ? 4 : 5;
+  assert(['m6', 'm7', 'm8', 'm9', 'm10', 'm11'].includes(values.through), '--through must be m6, m7, m8, m9, m10, or m11');
+  assert(!values.concurrency || values.through !== 'm6', '--concurrency requires M7 or later');
+  const count = { m6: 3, m7: 4, m8: 5, m9: 6, m10: 7, m11: 8 }[values.through];
   const availableSuites = suites.slice(0, count);
   if (values.suite) {
     assert.equal(new Set(values.suite).size, values.suite.length, 'duplicate --suite argument');
@@ -194,7 +307,7 @@ async function main() {
     console.log(`EXPLICIT SUITE SUBSET: ${values.suite.join(', ')}`);
   }
   // Read complete files once. A missing selected milestone is never silently skipped.
-  const migrationFiles = await Promise.all(migrations.slice(0, count).map(async (name) => ({
+  const migrationFiles = await Promise.all(migrations.slice(0, values.through === 'm11' ? count + 1 : count).map(async (name) => ({
     name, source: await readFile(path.join(testDirectory, '..', 'migrations', name), 'utf8'),
   })));
   const suiteFiles = await Promise.all(availableSuites.filter(([name]) => !values.suite || values.suite.includes(name)).map(async ([name, finalNotice]) => ({
@@ -289,9 +402,14 @@ async function main() {
     const results = [];
     let preserved;
     let races = 0;
+    let inspectionLegacy;
+    const inspection = count >= 7 ? await import('./inspection_dispatch_concurrency.mjs') : null;
     for (const phase of ['fresh', 'rerun']) {
-      for (const migration of migrationFiles) {
+      for (const [index, migration] of migrationFiles.entries()) {
+        if (inspection && phase === 'fresh' && index === 6) inspectionLegacy = await inspection.seedInspectionLegacyFixtures(client);
         await runSql(client, migration.source, `${phase}/${migration.name}`, null, values.verbose);
+        if (inspection && phase === 'fresh' && index === 6) await inspection.verifyInspectionLegacyInstallation(client, inspectionLegacy);
+        if (inspection && phase === 'rerun' && index === 3) await inspection.verifyInspectionOldWriterGate(client, inspectionLegacy);
       }
       if (preserved) {
         assert.deepEqual(await snapshot(client), preserved, 'ordered migration replay must preserve every stored row');
@@ -307,12 +425,13 @@ async function main() {
         if (values.concurrency) {
           const { runConcurrency } = await import('./quotes_and_jobs_concurrency.mjs');
           races = await runConcurrency({ connect, lockEvents, observer: client });
-          if (count === 5) {
+          if (count >= 5) {
             // Reuse ONLY the committed synthetic M7 actors in this new database.
             // The existing digest now proves populated M8/config replay too.
             await client.query(`
               do $m8_replay$ declare fixture record; begin
-                for fixture in select user_id, category_id from public.provider_skills loop
+                for fixture in select skill.user_id, skill.category_id from public.provider_skills skill
+                  join public.service_categories category on category.id = skill.category_id where category.slug like 'm7_race_%' loop
                   perform pg_catalog.set_config('request.jwt.claim.sub', fixture.user_id::text, true);
                   set local role authenticated;
                   perform public.save_provider_matching_profile(true, 30.04, 31.24,
@@ -331,10 +450,23 @@ async function main() {
             console.log('PASS M8 populated replay fixtures: two consented profiles and non-default versioned rules.');
           }
         }
+        if (count >= 6) {
+          await retainMaintenanceFixtures(client);
+          await verifyMaintenanceDrift(client, migrationFiles[5]);
+          if (values.concurrency) {
+            const { runMaintenanceConcurrency } = await import('./maintenance_foundation_concurrency.mjs');
+            races += await runMaintenanceConcurrency({ connect, lockEvents, observer: client });
+          }
+        }
+        if (inspection) {
+          if (values.concurrency) races += await inspection.runInspectionConcurrency({ connect, lockEvents, observer: client, legacy: inspectionLegacy });
+          await inspection.retainInspectionFixtures(client);
+          await verifyInspectionDrift(client, migrationFiles[6]);
+        }
         preserved = await snapshot(client);
       }
     }
-    console.log(`SUMMARY: ${count} fresh migrations + ${count} ordered reruns; ${results.length} rollback suite runs; ${results.reduce((sum, result) => sum + result.passes, 0)} PASS notices; ${races} deterministic concurrency schedules.`);
+    console.log(`SUMMARY: ${migrationFiles.length} fresh migrations + ${migrationFiles.length} ordered reruns; ${results.length} rollback suite runs; ${results.reduce((sum, result) => sum + result.passes, 0)} PASS notices; ${races} deterministic concurrency schedules.`);
     console.log('LIMITS: SQL/JWT-GUC/Storage-metadata simulation only; not hosted Auth, PostgREST, uploaded bytes, signed URLs, or HTTP concurrency.');
   } finally {
     for (const client of [...clients].filter((client) => client !== administrator)) {

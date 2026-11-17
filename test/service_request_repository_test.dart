@@ -917,65 +917,110 @@ void main() {
       expect(auth.hasListeners, isFalse);
     });
 
-    for (final count in [0, 3]) {
-      test('serializes exact submit RPC and ordered manifest for $count photos', () async {
-        final photos = count == 0 ? <RequestPhotoInput>[] : _threePhotos();
-        final draft = _draft(categoryId: _categoryId, photos: photos).copyWith(
-          title: '  Leaking kitchen tap  ',
-          description: '\tThe kitchen tap leaks continuously.\n',
-          city: ' Cairo ',
-          address: ' 12 Sample Street ',
-          preferredAt: DateTime.parse('2026-11-01T14:00:00+02:00'),
-        );
-        final saved = await _success(
-          repository.submitRequest(draft, userId: _userId),
-        );
-        expect(saved.id, _requestId);
-        expect(saved.customerId, _userId);
-        expect(saved.photos, hasLength(count));
-        expect(backend.uploads, hasLength(count));
-        for (final (index, upload) in backend.uploads.indexed) {
-          final photo = photos[index];
-          expect(
-            upload.uri.path,
-            '/storage/v1/object/request-photos/$_userId/$_requestId/${photo.id}.${photo.extension}',
+    for (final (count, applianceId) in <(int, String?)>[
+      (0, null),
+      (3, null),
+      (0, _id(88)),
+      (3, _id(88)),
+    ]) {
+      test(
+        'serializes exact submit RPC and ordered manifest for $count photos${applianceId == null ? '' : ' with an appliance'}',
+        () async {
+          final photos = count == 0 ? <RequestPhotoInput>[] : _threePhotos();
+          final draft = _draft(categoryId: _categoryId, photos: photos)
+              .copyWith(
+                title: '  Leaking kitchen tap  ',
+                description: '\tThe kitchen tap leaks continuously.\n',
+                city: ' Cairo ',
+                address: ' 12 Sample Street ',
+                preferredAt: DateTime.parse('2026-11-01T14:00:00+02:00'),
+                applianceId: applianceId,
+              );
+          final saved = await _success(
+            repository.submitRequest(draft, userId: _userId),
           );
-          expect(upload.upsert, 'false');
-          expect(upload.authorization, 'Bearer test-customer-token');
-          expect(upload.photoBytes, orderedEquals(photo.bytes));
-          final multipart = latin1.decode(upload.bytes);
-          expect(
-            multipart.toLowerCase(),
-            contains('content-type: ${photo.mimeType}'),
-          );
-          expect(multipart, isNot(contains('name="metadata"')));
-        }
-        expect(backend.requests.last.json, {
-          'p_request_id': _requestId,
-          'p_category_id': _categoryId,
-          'p_title': 'Leaking kitchen tap',
-          'p_description': 'The kitchen tap leaks continuously.',
-          'p_city': 'Cairo',
-          'p_address': '12 Sample Street',
-          'p_preferred_at': '2026-11-01T12:00:00.000Z',
-          'p_photos': [
-            for (final photo in photos)
-              {
-                'id': photo.id,
-                'storage_path':
-                    '$_userId/$_requestId/${photo.id}.${photo.extension}',
-                'mime_type': photo.mimeType,
-                'size_bytes': photo.sizeBytes,
-              },
-          ],
-          'p_consent': true,
-        });
-        expect(backend.requests.last.isRpc('submit_service_request'), isTrue);
-        expect(backend.requests, hasLength(count + 2));
-        expect(backend.deletions, isEmpty);
-        expect(auth.checkCalls, 1);
-      });
+          expect(saved.id, _requestId);
+          expect(saved.customerId, _userId);
+          expect(saved.applianceId, applianceId);
+          expect(saved.photos, hasLength(count));
+          expect(backend.uploads, hasLength(count));
+          for (final (index, upload) in backend.uploads.indexed) {
+            final photo = photos[index];
+            expect(
+              upload.uri.path,
+              '/storage/v1/object/request-photos/$_userId/$_requestId/${photo.id}.${photo.extension}',
+            );
+            expect(upload.upsert, 'false');
+            expect(upload.authorization, 'Bearer test-customer-token');
+            expect(upload.photoBytes, orderedEquals(photo.bytes));
+            final multipart = latin1.decode(upload.bytes);
+            expect(
+              multipart.toLowerCase(),
+              contains('content-type: ${photo.mimeType}'),
+            );
+            expect(multipart, isNot(contains('name="metadata"')));
+          }
+          expect(backend.requests.last.json, {
+            'p_request_id': _requestId,
+            'p_category_id': _categoryId,
+            'p_appliance_id': ?applianceId,
+            'p_title': 'Leaking kitchen tap',
+            'p_description': 'The kitchen tap leaks continuously.',
+            'p_city': 'Cairo',
+            'p_address': '12 Sample Street',
+            'p_preferred_at': '2026-11-01T12:00:00.000Z',
+            'p_photos': [
+              for (final photo in photos)
+                {
+                  'id': photo.id,
+                  'storage_path':
+                      '$_userId/$_requestId/${photo.id}.${photo.extension}',
+                  'mime_type': photo.mimeType,
+                  'size_bytes': photo.sizeBytes,
+                },
+            ],
+            'p_consent': true,
+          });
+          expect(backend.requests.last.isRpc('submit_service_request'), isTrue);
+          expect(backend.requests, hasLength(count + 2));
+          expect(backend.deletions, isEmpty);
+          expect(auth.checkCalls, 1);
+        },
+      );
     }
+
+    test('live appliance history applies owner and appliance filters before pagination', () async {
+      final applianceId = _id(88);
+      backend.intercept = (request) =>
+          request.uri.path == '/rest/v1/service_requests'
+          ? _Reply.json([
+              for (final id in [_id(3), _id(2), _id(1)])
+                {..._snapshot(id: id), 'appliance_id': applianceId},
+            ])
+          : null;
+      final page = await _success(
+        repository.loadRequests(
+          userId: _userId,
+          applianceId: applianceId,
+          limit: 2,
+        ),
+      );
+      expect(page.items, hasLength(2));
+      expect(page.hasMore, isTrue);
+      expect(
+        page.items.every((request) => request.applianceId == applianceId),
+        isTrue,
+      );
+      expect(
+        backend.requests.single.uri.queryParameters['customer_id'],
+        'eq.$_userId',
+      );
+      expect(
+        backend.requests.single.uri.queryParameters['appliance_id'],
+        'eq.$applianceId',
+      );
+      expect(backend.requests.single.uri.queryParameters['limit'], '3');
+    });
     test('history uses owner-scoped keyset query, stable ordering, and one lookahead', () async {
       var rows = [
         _snapshot(id: _id(3)),
@@ -2335,6 +2380,7 @@ class _Backend {
         () => {
           ..._snapshot(id: id),
           'category_id': params['p_category_id'],
+          'appliance_id': ?params['p_appliance_id'],
           'title': params['p_title'],
           'description': params['p_description'],
           'city': params['p_city'],

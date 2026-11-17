@@ -208,27 +208,48 @@ class _ProfileViewState extends State<_ProfileView> {
                             ],
                             if (widget.user.role == UserRole.customer) ...[
                               SizedBox(height: AppSpacing.md),
-                              AppButton(
-                                label: 'requests.history_title'.tr(),
-                                variant: ButtonVariant.outline,
-                                isFullWidth: true,
-                                prefixIcon: const Icon(
-                                  Icons.receipt_long_outlined,
+                              for (final destination in const [
+                                (
+                                  title: 'requests.history_title',
+                                  icon: Icons.receipt_long_outlined,
+                                  route: AppRouteNames.serviceRequests,
                                 ),
-                                onPressed: busy
-                                    ? null
-                                    : () => context.pushNamed(
-                                        AppRouteNames.serviceRequests,
-                                      ),
-                              ),
+                                (
+                                  title: 'maintenance.appliances.title',
+                                  icon: Icons.kitchen_outlined,
+                                  route: AppRouteNames.customerAppliances,
+                                ),
+                                (
+                                  title: 'dispatch.title',
+                                  icon: Icons.manage_search_outlined,
+                                  route: AppRouteNames.inspectionDispatch,
+                                ),
+                              ]) ...[
+                                AppButton(
+                                  label: destination.title.tr(),
+                                  variant: ButtonVariant.outline,
+                                  isFullWidth: true,
+                                  prefixIcon: Icon(destination.icon),
+                                  onPressed: busy
+                                      ? null
+                                      : () => context.pushNamed(
+                                          destination.route,
+                                        ),
+                                ),
+                                SizedBox(height: AppSpacing.sm),
+                              ],
                             ],
                             SizedBox(height: AppSpacing.sm),
                             AppButton(
-                              label: 'marketplace.jobs'.tr(),
+                              label:
+                                  (widget.user.role == UserRole.customer
+                                          ? 'bookings.title'
+                                          : 'marketplace.jobs')
+                                      .tr(),
                               variant: ButtonVariant.outline,
                               isFullWidth: true,
                               prefixIcon: const Icon(
-                                Icons.home_repair_service_outlined,
+                                Icons.event_available_outlined,
                               ),
                               onPressed: busy
                                   ? null

@@ -160,7 +160,9 @@ void main() {
     expect(selection(signupCustomer).properties.checked, isFalse);
     expect(selection(signupProvider).properties.checked, isTrue);
     expect(
-      find.textContaining('Creating an account does not verify you.'),
+      find.textContaining(
+        'Creating an account or skipping a certificate does not verify your profile.',
+      ),
       findsOneWidget,
     );
     await tester.enterText(_field('Full name'), 'Local Professional');

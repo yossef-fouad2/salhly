@@ -6,8 +6,10 @@ the local home-services platform described in `plan.md`.
 ## Current Scope
 
 The foundation, authentication, homepage, motion, provider onboarding, requests,
-and quotes/jobs work is retained below. The 2026-11-11 continuation authorizes
-M8 matching only, not every remaining feature in `plan.md` at once.
+quotes/jobs and matching work is retained below. Subsequent approved work includes
+the maintenance foundation, transactional inspection dispatch and connected customer
+journeys recorded at the end of this file. Historical milestone scope remains dated;
+it does not imply every remaining feature in `plan.md` is implemented.
 UI preserves the current reusable Material 3 components and supplied visual
 references. Hosted/backend and real-device acceptance remain separate checks.
 
@@ -546,3 +548,215 @@ Verified on 2026-10-16:
   identity claims and Storage metadata, not uploaded bytes or hosted signed URLs.
 - No commits or remote deployments were made. Next functional milestone:
   **M8: Smart matching**, not started.
+
+## Enhancement Phase 1: Appliances And Provider Pricing
+
+Completed locally on 2026-11-14 under
+`.kilo/plans/1794562300505-graduation-project-improvements.md`. This record
+postdates the M7 verification above; it does not rewrite that historical result
+or claim completion of the full inspection-dispatch enhancement plan.
+
+- Added owner-scoped washing-machine/AC inventory, optional date-only history,
+  edit/archive flows, central role guards, and English/Arabic responsive UI.
+- Added provider-owned rate drafts, exact EGP inspection fees, optional repair
+  ranges, current-eligibility publication, immutable 30-day versions, and withdrawal.
+  Draft saves preserve prior published prices; inspection/repair charges stay distinct.
+- Added a sixth migration with eight RPCs, private tables, retained operation
+  receipts and replay guards. It seeds no real prices or approved providers.
+- Added four labelled, usable sample technician accounts sharing the existing
+  marketplace store. Ordinary provider submissions remain pending. Updated exact
+  fixture inventories in existing tests without removing eligibility/race assertions.
+- Fixed the pre-existing M8 RPC bearer regression: use the checked/refreshed SDK
+  session for each request without changing shared Authorization headers.
+- `flutter pub get`, localization generation and `flutter analyze --no-pub` passed.
+  Final `flutter test --no-pub` passed **716 tests**, including **144 new Phase 1
+  model/repository/navigation/widget tests**. UI coverage includes Arabic RTL,
+  dark mode, 2x text, keyboards/dialogs and 320px/1200px layouts.
+- Native PostgreSQL 18.6 checks passed **six fresh migrations and six ordered
+  reruns**, **12 rollback-suite runs**, **5,515 PASS notices**, and **18 proven
+  concurrent lock schedules** (10 existing M7, 8 new maintenance). Stored rows
+  and published history survived replay; hostile drift was rejected. The isolated
+  cluster was stopped and removed. Earlier `m6`, `m7` and `m8` prefixes also passed.
+- Not performed: hosted Supabase deployment/Auth/PostgREST/Storage acceptance,
+  actual uploaded-byte checks, physical-device profiling, or genuine-price/data
+  evaluation. SDK HTTP tests use a controlled local server. The optional graph
+  refresh could not run because the `graphify` executable is not installed.
+- No native folders, secrets, commits or remote deployments were changed. Next
+  enhancement phase: **transactional inspection dispatch**, with GPS, AI-grounded
+  estimates, preventive scheduling and same-visit repair handoff still pending.
+
+## Populated Prototype Demo
+
+Added on 2026-11-14 at the user's request for dummy data, without implementing
+or pretending to implement the pending dispatch/AI features.
+
+- The default demo customer now owns four sample appliances and eight requests,
+  with seven public listing snapshots, nine pending/historical quotes and three
+  ordinary-service jobs. Examples cover private/open/assigned/cancelled requests
+  and on-the-way, awaiting-confirmation and completed jobs.
+- Existing sample technicians can act on the seeded quotes/jobs. Washer and AC
+  matching profiles reuse the same fixture accounts and category metadata. All
+  locations, fees, history and credentials are explicitly synthetic; no photo
+  manifests, reviews, real payments or live availability are invented.
+- Seeding is opt-in at the default demo composition root, with one UTC anchor
+  and stable IDs. Reads, account switches and rebuilds do not reseed. New customer
+  accounts remain empty; ordinary and discovery-only providers gain no approval.
+  Direct constructors and injected repositories retain their existing behavior.
+- Added 22 graph, repository and composition tests. Full
+  `flutter test --no-pub --concurrency=2` passed **738 tests**;
+  `flutter analyze --no-pub` found no issues. Bounded concurrency limits renderer
+  load on the development machine. Existing RPC timeout tests still force expiry
+  with a gate, while allowing normal SDK calls a one-second deadline. The app's
+  production timeout is unchanged. UI test taps now wait for scroll layout.
+- No SQL, native or live Supabase data changes were made for this seed update.
+  A hot restart loads/restores the sample dataset; hot reload retains existing
+  in-memory stores. README/SETUP describe the sample accounts and reset behavior.
+
+## Shared Surface Contrast
+
+Updated on 2026-11-14 in response to near-white pages, cards and fields blending.
+
+- Preserved navy/amber branding while separating the slate page canvas, white
+  card/chrome plane, tinted input plane and read-only published snapshot plane.
+  Dark mode has corresponding stepped surfaces rather than nearly identical fills.
+- Raw Material cards and `AppCard` share their outlined shape. Inputs/dropdowns,
+  search, chips and outlined buttons now have visible resting boundaries; focused
+  fields retain a stronger amber edge. Existing screen structure was retained;
+  no data, quote/job workflow, native configuration or typography changes were needed.
+- Added 13 light/dark contrast, actual widget-paint, interaction-retention and
+  seeded-page checks. Surface distinction is a design regression floor, not a
+  claim of complete accessibility certification. Text pairs meet the tested 4.5:1
+  floor and resting field boundaries meet 3:1 against their fill.
+- All 134 existing focused UI tests and the complete **755-test Flutter suite**
+  passed; whole-app static analysis found no issues. Rendered jobs and appliance
+  editor previews were inspected in light/dark mode. Tester-only header font
+  placeholders are not device screenshots or a source typography change.
+- Palette roles and component conventions are recorded in `DESIGN.md`. Existing
+  concurrent marketplace test additions were preserved, not attributed to this fix.
+
+## Enhancement Phase 2: Transactional Inspection Dispatch
+
+Completed locally on 2026-11-14 under the existing enhancement plan. This phase
+ends at confirmed/cancelled inspection visits; it does not claim completed work,
+GPS tracking, AI estimates, preventive scheduling or hosted acceptance.
+
+- Added customer inspection searches, ranked provider offer waves, immutable EGP
+  fee snapshots, 90-second provisional reservations, explicit customer approval,
+  provider response withdrawal, explicit find-another and free cancellation.
+  Submitted text/private address/consents are frozen; uncertain actions retain
+  their original intent rather than creating a second booking.
+- Added typed data contracts/repositories, session-revoked page state, central
+  routes and English/Arabic customer/provider screens using the existing visual
+  system. Visible deadline refreshes reconcile canonical state or advance an
+  existing wave; they never approve fees or renew presence automatically.
+- Dispatch points are manually entered with explicit consent and private latest-only
+  provider storage. They are not GPS, routes or public M8 discovery origins.
+  Pre-approval providers see only sanitized descriptions/type/area/distance/fees;
+  selected providers receive private visit details after approval and lose that
+  projection after cancellation. This phase introduces no inspection-photo bucket.
+- Shared demo maintenance/marketplace/dispatch stores enforce the same capacity
+  rules. Sample availability activation and response simulation are explicit,
+  labelled and local-only. The seeded busy washer remains occupied; the real
+  default-composition search/reserve/approve/cancel workflow is regression-tested.
+- Added `202611140001_inspection_dispatch.sql` with eight actor-scoped RPCs,
+  closed command capabilities, immutable effect receipts and guarded shared
+  capacity. All two-party M7 writers acquire sorted participant locks first.
+  Original receipts are resolved before new eligibility/capacity checks, and
+  release is source/token-bound. `awaiting_confirmation` jobs no longer consume
+  physical capacity; legacy overlaps retain progress without invented cancellations.
+- Supported numeric policy remains fixed at 3 offers per 30-second wave, at most
+  3 waves, 90-second fee leases and 60-second presence freshness. Trusted
+  enable/disable is revisioned; other numeric settings are rejected this phase.
+  An installed-contract gate prevents obsolete partial M7 replay from silently
+  restoring unguarded work acquisition. `SETUP.md` documents safe pause/replay.
+- `flutter pub get`, localization generation and whole-app static analysis passed.
+  The final full suite passed **856 tests**, including **101 additions** over the
+  prior 755-test worktree: 71 dispatch model/repository cases, 27 dispatch
+  UI/navigation/localization cases and 3 historical marketplace-retry cases.
+  Coverage includes uncertainty, same-owner role changes, account revocation,
+  320px/1200px, Arabic RTL, dark mode, large text and manual-consent expiration.
+- PostgreSQL 18.6 verification passed **7 fresh migrations and 7 ordered reruns**,
+  **14 rollback suites**, **6,010 PASS notices** and **44 deterministic concurrent
+  schedules**: the original 10 M7, 8 maintenance and 26 dispatch/capacity schedules.
+  It proves competing responses/approvals, M7 versus inspection acquisition,
+  post-wait clock/eligibility checks, source-bound late release, crossed-profile
+  ordering, first installation over real legacy overlaps, retained populated
+  visit/receipt replay, and hostile-drift/obsolete-writer rejection. Earlier
+  `m6`, `m7`, `m8` and `m9` runner modes also passed. Isolated clusters were removed.
+- An independent read-only SQL review found no confirmed high-severity defect.
+  Its initial evidence gaps were subsequently covered by the final populated
+  installation/replay and 26 dispatch concurrency schedules. Client review also
+  removed the retry-only role gate without broadening new-work authorization.
+- Not performed: hosted Supabase/Auth/PostgREST/Storage acceptance, uploaded-byte
+  verification, real-user price/dispatch evaluation, GPS/device profiling,
+  background location cleanup or payment settlement. The optional graph refresh
+  could not run because `graphify` is not installed. Existing unrelated changes
+  were preserved; no native folders, secrets, commits or remote deployment changed.
+- Next enhancement phase: **foreground location and actionable alerts**. Inspection
+  completion/repair handoff, AI-grounded estimates, preventive scheduling and the
+  broader release gates remain pending.
+
+## Demo Inspection Testing Follow-Up
+
+Completed on 2026-11-15 after manual testing exposed the confusing first-wave
+no-match state and the difficult-to-find timed sample-response control.
+
+- Reproduced `no_match`, wave 1 with no activated sample presence. Sample rates
+  cover Cairo; ordinary search correctly refuses unavailable/inapplicable samples.
+- Added explicitly confirmed **Search with a sample response** to validate the
+  reviewed draft/consents, activate eligible samples, submit and attempt a
+  provisional response without a race to find the manual control. Exact fee
+  approval remains separate. The current request is shown above the help text and
+  the page scrolls to it after submission. The manual path remains available.
+- An interrupted activation preserves the unsent draft; a failed simulation never
+  reopens a committed request for editing or resubmits it. Account revocation stops
+  subsequent steps. Cairo-only guidance is localized, and demo controls remain
+  absent and rejected in live mode.
+- Seven new UI regressions plus strengthened no-match assertions passed. The full
+  suite passed **863 tests**, analysis is clean, localization keys were generated
+  and formatting checks passed. Arabic/English, dark/large text and desktop/mobile
+  layouts now include the guided demo controls. `README.md`/`SETUP.md` explain the
+  simpler manual test route.
+- No deadline, capacity, privacy or consent guard was relaxed. No backend migration,
+  native configuration, genuine data, new dependency or remote deployment changed.
+
+## Connected Customer Journeys And Closure: 2026-11-17
+
+- Customer Home separates new service requests from management of requests,
+  bookings, appliances and inspections. Bookings include confirmed/cancelled
+  inspection visits and ordinary jobs with links to their actual records; confirmed
+  inspections still do not imply completed work or payment.
+- Optional owned appliance linkage persists on service requests, with filtered
+  history, contextual inspection drafts and canonical booking status. Invalid or
+  archived links do not silently select another appliance. Appliance dates remain
+  owner-entered and are not reset by unrelated services.
+- The three-section request form now uses one consented posting action, saving
+  private details then publishing the reviewed description/city and opening Offers.
+  Failed publication retains the saved request and original intent for safe retry.
+  Older private requests still require explicit separate publication.
+- Added explicit demo sample-offer generation for eligible available technicians,
+  Cairo/Arabic sample service labels, and offer initials/professional details.
+  Reviews and photos of professionals are not invented. Certificate skipping saves
+  provider setup without verification submission or any eligibility promotion.
+- Optional foreground location autofill uses geolocator/geocoding only after a tap,
+  preserves manual edits during lookup, maps failures to manual fallback, and does
+  not persist coordinates. Android's foreground permissions were already present;
+  no native file change is included. New native plugins require a full rebuild.
+- Closure fixed late appliance/picker results repopulating a revoked request form;
+  two delayed-result regressions now verify cleared state stays cleared after logout.
+  README, SETUP and DESIGN now describe actual posting privacy and migration order.
+- `flutter pub get`, locale generation and whole-app `flutter analyze --no-pub`
+  succeeded. Final `flutter test --no-pub --concurrency=2` passed **933 tests**.
+  An initial silent run exited unsuccessfully without diagnostic details; the final
+  expanded run with a JSON report completed successfully with no failed tests.
+- Native PostgreSQL 18.6 passed **9 fresh migrations and 9 ordered reruns**,
+  **16 rollback-suite runs**, **6,084 PASS notices**, and **44 deterministic
+  concurrency schedules**. Populated rows survived replay; the isolated cluster
+  was removed and PostgreSQL stopped. These checks simulate identity claims and
+  Storage metadata, not hosted HTTP/Auth/Storage behavior.
+- Local tooling/skills, real environment files, caches and graph output are excluded
+  from the app commit. No push or deployment is included. Graph refresh was attempted
+  but the optional `graphify` executable is unavailable.
+- Hosted Supabase acceptance, device GPS/permission dialogs and performance remain
+  unverified. Grounded estimates, AI, live technician maps/alerts, preventive
+  scheduling and the full inspection completion/repair lifecycle remain future work.

@@ -1,5 +1,6 @@
 import 'package:salahly/src/data/repositories/auth_repository.dart';
 import 'package:salahly/src/data/repositories/demo_auth_repository.dart';
+import 'package:salahly/src/data/repositories/demo_marketplace_store.dart';
 import 'package:salahly/src/imports/imports.dart';
 
 import 'bloc/auth_bloc.dart';
@@ -120,6 +121,38 @@ class _LoginScreenState extends State<LoginScreen> {
                     : () => _fillDemo(DemoAuthRepository.providerEmail),
                 icon: const Icon(Icons.handyman_outlined, size: 18),
                 label: Text('auth.demo_provider'.tr()),
+              ),
+            ],
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(
+              'maintenance.sample_accounts'.tr(),
+              style: context.textTheme.titleSmall,
+            ),
+            children: [
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  for (final (index, provider)
+                      in DemoMarketplaceStore.maintenanceProviders.indexed)
+                    OutlinedButton.icon(
+                      key: ValueKey('maintenance-demo-${provider.id}'),
+                      onPressed: loading
+                          ? null
+                          : () => _fillDemo(provider.email),
+                      icon: const Icon(Icons.science_outlined, size: 18),
+                      label: Text(
+                        'maintenance.sample_account'.tr(
+                          namedArgs: {
+                            'type': provider.type.labelKey.tr(),
+                            'number': '${index % 2 + 1}',
+                          },
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ],
           ),

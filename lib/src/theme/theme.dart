@@ -127,11 +127,12 @@ ThemeData _buildTheme(
 
     // App Bar Theme
     appBarTheme: AppBarTheme(
-      backgroundColor: colorScheme.surface,
+      backgroundColor: colorScheme.surfaceContainerLowest,
       foregroundColor: colorScheme.onSurface,
       elevation: 0,
       scrolledUnderElevation: 0,
       surfaceTintColor: Colors.transparent,
+      shape: Border(bottom: BorderSide(color: colorScheme.outlineVariant)),
       centerTitle: false,
       toolbarHeight: 72,
       titleTextStyle: textTheme.titleLarge?.copyWith(
@@ -165,7 +166,7 @@ ThemeData _buildTheme(
         minimumSize: const Size(88, 48),
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
         shape: const RoundedRectangleBorder(borderRadius: AppBorders.button),
-        side: BorderSide(color: colorScheme.outlineVariant),
+        side: BorderSide(color: colorScheme.outline),
       ),
     ),
 
@@ -181,7 +182,10 @@ ThemeData _buildTheme(
       clipBehavior: Clip.antiAlias,
       elevation: AppDesignTokens.fallback.cardElevation,
       margin: EdgeInsets.zero,
-      shape: const RoundedRectangleBorder(borderRadius: AppBorders.card),
+      shape: RoundedRectangleBorder(
+        borderRadius: AppBorders.card,
+        side: BorderSide(color: colorScheme.outlineVariant),
+      ),
       color: colorScheme.surfaceContainerLowest,
       surfaceTintColor: Colors.transparent,
     ),
@@ -191,17 +195,21 @@ ThemeData _buildTheme(
       filled: true,
       fillColor: colorScheme.surfaceContainerLow,
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-      border: const OutlineInputBorder(
+      border: OutlineInputBorder(
         borderRadius: AppBorders.input,
-        borderSide: BorderSide.none,
+        borderSide: BorderSide(color: colorScheme.outline),
       ),
-      enabledBorder: const OutlineInputBorder(
+      enabledBorder: OutlineInputBorder(
         borderRadius: AppBorders.input,
-        borderSide: BorderSide.none,
+        borderSide: BorderSide(color: colorScheme.outline),
+      ),
+      disabledBorder: OutlineInputBorder(
+        borderRadius: AppBorders.input,
+        borderSide: BorderSide(color: colorScheme.outlineVariant),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: AppBorders.input,
-        borderSide: BorderSide(color: colorScheme.secondary, width: 1.5),
+        borderSide: BorderSide(color: colorScheme.secondary, width: 2),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: AppBorders.input,
@@ -209,7 +217,7 @@ ThemeData _buildTheme(
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: AppBorders.input,
-        borderSide: BorderSide(color: colorScheme.error, width: 1.5),
+        borderSide: BorderSide(color: colorScheme.error, width: 2),
       ),
       floatingLabelStyle: TextStyle(color: colorScheme.primary),
       labelStyle: textTheme.bodyMedium?.copyWith(
@@ -287,7 +295,7 @@ ThemeData _buildTheme(
     // Chip Theme
     chipTheme: ChipThemeData(
       shape: const RoundedRectangleBorder(borderRadius: AppBorders.md),
-      side: BorderSide.none,
+      side: BorderSide(color: colorScheme.outlineVariant),
       backgroundColor: colorScheme.surfaceContainerLow,
       selectedColor: colorScheme.primaryContainer,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -364,6 +372,7 @@ ThemeData _buildTheme(
     searchBarTheme: SearchBarThemeData(
       elevation: WidgetStateProperty.all(0),
       backgroundColor: WidgetStateProperty.all(colorScheme.surfaceContainerLow),
+      side: WidgetStatePropertyAll(BorderSide(color: colorScheme.outline)),
       shape: WidgetStateProperty.all(
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       ),
@@ -387,7 +396,8 @@ ThemeData _buildTheme(
       style: SegmentedButton.styleFrom(
         selectedBackgroundColor: colorScheme.secondaryContainer,
         selectedForegroundColor: colorScheme.onSecondaryContainer,
-        side: BorderSide(color: colorScheme.outlineVariant),
+        backgroundColor: colorScheme.surfaceContainerLowest,
+        side: BorderSide(color: colorScheme.outline),
       ),
     ),
 
@@ -425,16 +435,16 @@ ThemeData buildLightTheme({required String primaryColorHex}) {
         onTertiary: Colors.white,
         tertiaryContainer: const Color(0xFFB5F1D1),
         onTertiaryContainer: const Color(0xFF005236),
-        surface: const Color(0xFFF7F9FB),
-        onSurface: const Color(0xFF191C1E),
-        onSurfaceVariant: const Color(0xFF44474A),
+        surface: const Color(0xFFE2E8F0),
+        onSurface: const Color(0xFF142033),
+        onSurfaceVariant: const Color(0xFF41536D),
         surfaceContainerLowest: Colors.white,
-        surfaceContainerLow: const Color(0xFFF0F4F7),
-        surfaceContainer: const Color(0xFFEDEFF2),
-        surfaceContainerHigh: const Color(0xFFE6ECF0),
-        surfaceContainerHighest: const Color(0xFFDFE5E9),
-        outline: const Color(0xFF74777A),
-        outlineVariant: const Color(0xFFC6CDD3),
+        surfaceContainerLow: const Color(0xFFE5EDF7),
+        surfaceContainer: const Color(0xFFD8E3F0),
+        surfaceContainerHigh: const Color(0xFFCCDCEE),
+        surfaceContainerHighest: const Color(0xFFBED0E5),
+        outline: const Color(0xFF667B93),
+        outlineVariant: const Color(0xFFA9BDD3),
         inverseSurface: AppPalettes.ink,
         onInverseSurface: const Color(0xFFF5F7FC),
         inversePrimary: const Color(0xFFCCD6F0),
@@ -463,16 +473,16 @@ ThemeData buildDarkTheme({required String primaryColorHex}) {
         onTertiary: const Color(0xFF003824),
         tertiaryContainer: const Color(0xFF123D30),
         onTertiaryContainer: const Color(0xFFB5F1D1),
-        surface: const Color(0xFF0E1520),
+        surface: const Color(0xFF0B1220),
         onSurface: const Color(0xFFE7EDF5),
-        onSurfaceVariant: const Color(0xFFB9C3CF),
-        surfaceContainerLowest: const Color(0xFF111C2A),
-        surfaceContainerLow: const Color(0xFF162130),
-        surfaceContainer: const Color(0xFF1C2837),
-        surfaceContainerHigh: const Color(0xFF263242),
-        surfaceContainerHighest: const Color(0xFF303D4F),
-        outline: const Color(0xFF8995A5),
-        outlineVariant: const Color(0xFF3B4B5F),
+        onSurfaceVariant: const Color(0xFFD0DDEE),
+        surfaceContainerLowest: const Color(0xFF1B2B40),
+        surfaceContainerLow: const Color(0xFF293F59),
+        surfaceContainer: const Color(0xFF304861),
+        surfaceContainerHigh: const Color(0xFF37516C),
+        surfaceContainerHighest: const Color(0xFF405D7D),
+        outline: const Color(0xFF9EB2CA),
+        outlineVariant: const Color(0xFF526B89),
         inverseSurface: const Color(0xFFE7EDF5),
         onInverseSurface: const Color(0xFF17212E),
         inversePrimary: const Color(0xFF243650),

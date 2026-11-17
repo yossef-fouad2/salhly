@@ -8,7 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
+import 'package:go_router/go_router.dart';
 import 'package:salahly/src/app.dart';
+import 'package:salahly/src/data/models/auth_session.dart';
 import 'package:salahly/src/data/models/provider_profile.dart';
 import 'package:salahly/src/data/models/user_model.dart';
 import 'package:salahly/src/data/models/verification_document.dart';
@@ -18,6 +20,7 @@ import 'package:salahly/src/routing/app_router.dart';
 import 'package:salahly/src/routing/app_routes.dart';
 import 'package:salahly/src/services/verification_document_picker.dart';
 import 'package:salahly/src/shared/motion/staggered_entrance.dart';
+import 'package:salahly/src/shared/widgets/app_button.dart';
 import 'package:salahly/src/shared/wrappers/state_wrapper.dart';
 import 'package:salahly/src/ui/auth/bloc/session_bloc.dart';
 import 'package:salahly/src/ui/provider/provider_coverage_step.dart';
@@ -55,10 +58,35 @@ class _DelayedRepository extends ProviderRepository {
   _DelayedRepository(DemoAuthRepository auth) : super(authRepository: auth);
 
   Completer<Either<Failure, ProviderProfile>>? delayedLoad;
+  Completer<Either<Failure, ProviderProfile>>? delayedSave;
+  Failure? saveFailure;
+  int saves = 0;
+  int submissions = 0;
 
   @override
   FutureEither<ProviderProfile> loadProfile(String userId) =>
       delayedLoad?.future ?? super.loadProfile(userId);
+
+  @override
+  FutureEither<ProviderProfile> saveProfile(ProviderProfile profile) {
+    saves++;
+    if (saveFailure != null) return Future.value(left(saveFailure!));
+    return delayedSave?.future ?? super.saveProfile(profile);
+  }
+
+  @override
+  FutureEither<ProviderProfile> submitVerification({
+    required String userId,
+    required VerificationDocument document,
+    required bool consent,
+  }) {
+    submissions++;
+    return super.submitVerification(
+      userId: userId,
+      document: document,
+      consent: consent,
+    );
+  }
 }
 
 late VerificationDocument _document;
@@ -67,6 +95,7 @@ Future<DemoAuthRepository> _pumpApp(
   WidgetTester tester, {
   DemoAuthRepository? auth,
   ProviderRepository? repository,
+  _Picker? picker,
   UserRole role = UserRole.provider,
   Size size = const Size(390, 844),
   Locale locale = const Locale('en'),
@@ -103,7 +132,7 @@ Future<DemoAuthRepository> _pumpApp(
       child: StateWrapper(
         authRepository: authRepository,
         providerRepository: repository,
-        verificationDocumentPicker: _Picker(_document),
+        verificationDocumentPicker: picker ?? _Picker(_document),
         child: const App(initialLocation: AppRoutes.providerOnboarding),
       ),
     ),
@@ -260,9 +289,167 @@ void main() {
   );
 
   testWidgets(
+    'certificate-free finish saves once without consent and remains available for a saved profile',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = _DelayedRepository(auth);
+      final picker = _Picker(_document);
+      await _pumpApp(
+        tester,
+        auth: auth,
+        repository: repository,
+        picker: picker,
+      );
+      await _details(tester);
+      await _coverage(tester);
+      final cubit = _cubit(tester);
+      final profile = cubit.state.profile!;
+      expect(cubit.state.document, isNull);
+      expect(cubit.state.consent, isFalse);
+      expect(find.text('provider.certificate_optional'.tr()), findsOneWidget);
+      expect(find.text('provider.skip_note'.tr()), findsOneWidget);
+
+      await _tap(tester, _key('provider-skip-certificate'));
+
+      expect(repository.saves, 1);
+      expect(repository.submissions, 0);
+      expect(picker.calls, 0);
+      expect(cubit.state.profile!.verification, isNull);
+      expect(cubit.state.hasUnsavedChanges, isFalse);
+      expect(cubit.isClosed, isTrue);
+      expect(find.byType(ProviderOnboardingPage), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      await _dismissSnackBar(tester);
+      await _tap(tester, find.text('Manage provider setup'));
+      expect(_cubit(tester).state.profile, profile);
+      expect(_cubit(tester).state.isDirty, isFalse);
+      await _next(tester);
+      await _next(tester);
+      expect(
+        tester.widget<AppButton>(_key('provider-skip-certificate')).onPressed,
+        isNotNull,
+      );
+      await _tap(tester, _key('provider-skip-certificate'));
+      expect(repository.saves, 2);
+      expect(repository.submissions, 0);
+      expect(picker.calls, 0);
+      expect(find.byType(ProviderOnboardingPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'failed certificate-free finish retains the page and private selection until retry succeeds',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = _DelayedRepository(auth)
+        ..saveFailure = const ServerFailure('errors.network');
+      final picker = _Picker(_document);
+      await _pumpApp(
+        tester,
+        auth: auth,
+        repository: repository,
+        picker: picker,
+      );
+      await _details(tester);
+      await _coverage(tester);
+      await _tap(tester, _key('provider-pick-document'));
+      await _tap(tester, _key('provider-consent'));
+      final cubit = _cubit(tester);
+      final profile = cubit.state.profile;
+
+      await _tap(tester, _key('provider-skip-certificate'));
+
+      expect(find.byType(ProviderVerificationStep), findsOneWidget);
+      expect(find.textContaining('Could not connect.'), findsOneWidget);
+      expect(cubit.state.profile, same(profile));
+      expect(cubit.state.isDirty, isTrue);
+      expect(cubit.state.document, same(_document));
+      expect(cubit.state.consent, isTrue);
+      expect(cubit.state.notice, isNull);
+      expect(repository.saves, 1);
+      expect(repository.submissions, 0);
+      expect(picker.calls, 1);
+
+      repository.saveFailure = null;
+      await _tap(tester, _key('provider-skip-certificate'));
+      expect(find.byType(ProviderOnboardingPage), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(repository.saves, 2);
+      expect(repository.submissions, 0);
+      expect(picker.calls, 1);
+      expect(cubit.state.profile!.verification, isNull);
+      expect(cubit.state.document, isNull);
+      expect(cubit.state.consent, isFalse);
+      expect(cubit.state.hasUnsavedChanges, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'certificate-free finish blocks duplicate taps and leaving during its save',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = _DelayedRepository(auth);
+      await _pumpApp(tester, auth: auth, repository: repository);
+      await _details(tester);
+      await _coverage(tester);
+      final cubit = _cubit(tester);
+      final profile = cubit.state.profile!;
+      repository.delayedSave = Completer();
+      final finish = tester
+          .widget<AppButton>(_key('provider-skip-certificate'))
+          .onPressed!;
+      finish();
+      finish();
+      await tester.pump();
+
+      expect(repository.saves, 1);
+      expect(cubit.state.isWriting, isTrue);
+      expect(tester.widget<AppButton>(_key('provider-next')).onPressed, isNull);
+      expect(
+        tester.widget<AppButton>(_key('provider-pick-document')).onPressed,
+        isNull,
+      );
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      expect(find.text('provider.wait_operation'.tr()), findsOneWidget);
+      expect(find.byType(ProviderOnboardingPage), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      repository.delayedSave!.complete(right(profile));
+      await tester.pumpAndSettle();
+      expect(repository.saves, 1);
+      expect(repository.submissions, 0);
+      expect(find.byType(ProviderOnboardingPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'certificate-free finish still returns an incomplete profile to its invalid section',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = _DelayedRepository(auth);
+      await _pumpApp(tester, auth: auth, repository: repository);
+      await _next(tester);
+      await _next(tester);
+      await _tap(tester, _key('provider-skip-certificate'));
+
+      expect(find.byType(ProviderDetailsStep), findsOneWidget);
+      expect(_cubit(tester).state.errorMessage, 'provider.errors.bio');
+      expect(repository.saves, 0);
+      expect(repository.submissions, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'provider can submit once, review pending state, and privately preview bounded images',
     (tester) async {
-      await _pumpApp(tester);
+      final auth = DemoAuthRepository();
+      final repository = _DelayedRepository(auth);
+      await _pumpApp(tester, auth: auth, repository: repository);
       await _details(tester);
       await _coverage(tester);
       await _tap(tester, _key('provider-pick-document'));
@@ -274,6 +461,9 @@ void main() {
       expect(find.textContaining('No real review or approval'), findsOneWidget);
       expect(_cubit(tester).state.document, isNull);
       expect(_cubit(tester).state.canEdit, isFalse);
+      expect(repository.saves, 1);
+      expect(repository.submissions, 1);
+      expect(_key('provider-skip-certificate'), findsNothing);
       await _dismissSnackBar(tester);
       await _tap(tester, find.text('View submitted document'));
       final image = tester.widget<Image>(find.byType(Image));
@@ -349,6 +539,151 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'late certificate-free save cannot close a replacement provider page or show its notice',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      const email = 'skip-second-provider@example.test';
+      await auth.signUp(
+        name: 'Second Provider',
+        email: email,
+        password: DemoAuthRepository.demoPassword,
+        role: UserRole.provider,
+      );
+      await auth.confirmEmail(email: email, code: DemoAuthRepository.demoCode);
+      final repository = _DelayedRepository(auth);
+      await _pumpApp(tester, auth: auth, repository: repository);
+      await _details(tester);
+      await _coverage(tester);
+      await _tap(tester, _key('provider-pick-document'));
+      await _tap(tester, _key('provider-consent'));
+      final cubit = _cubit(tester);
+      final profile = cubit.state.profile!;
+      final sessionBloc = tester
+          .element(_key('provider-next'))
+          .read<SessionBloc>();
+      final router = GoRouter.of(tester.element(_key('provider-next')));
+      repository.delayedSave = Completer();
+      await tester.tap(_key('provider-skip-certificate'));
+      await tester.pump();
+      final switched = sessionBloc.stream.firstWhere(
+        (state) =>
+            state.status == SessionStatus.authenticated &&
+            state.user?.id != profile.userId,
+      );
+      await auth.login(email: email, password: DemoAuthRepository.demoPassword);
+      await switched;
+      // Complete before the old view has had a frame to unmount.
+      repository.delayedSave!.complete(right(profile));
+      await tester.pumpAndSettle();
+
+      expect(
+        router.routeInformationProvider.value.uri.path,
+        AppRoutes.providerOnboarding,
+      );
+      expect(cubit.isClosed, isTrue);
+      expect(_cubit(tester).state.profile!.userId, isNot(profile.userId));
+      expect(_cubit(tester).state.profile!.bio, isEmpty);
+      expect(_cubit(tester).state.document, isNull);
+      expect(_cubit(tester).state.consent, isFalse);
+      expect(find.text('provider.skipped_notice'.tr()), findsNothing);
+      expect(repository.saves, 1);
+      expect(repository.submissions, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final recovery in [false, true]) {
+    testWidgets(
+      'late certificate-free save cannot navigate or show a notice after ${recovery ? 'recovery' : 'logout'}',
+      (tester) async {
+        final auth = DemoAuthRepository();
+        final repository = _DelayedRepository(auth);
+        await _pumpApp(tester, auth: auth, repository: repository);
+        await _details(tester);
+        await _coverage(tester);
+        await _tap(tester, _key('provider-pick-document'));
+        final cubit = _cubit(tester);
+        final profile = cubit.state.profile!;
+        final context = tester.element(_key('provider-next'));
+        final sessionBloc = context.read<SessionBloc>();
+        final router = GoRouter.of(context);
+        repository.delayedSave = Completer();
+        await tester.tap(_key('provider-skip-certificate'));
+        await tester.pump();
+        final revoked = sessionBloc.stream.firstWhere(
+          (state) => state.status != SessionStatus.authenticated,
+        );
+        if (recovery) {
+          sessionBloc.add(
+            SessionUserChanged(
+              AuthSession(
+                user: sessionBloc.state.user,
+                needsPasswordUpdate: true,
+              ),
+            ),
+          );
+        } else {
+          await auth.logout();
+        }
+        await revoked;
+        repository.delayedSave!.complete(right(profile));
+        await tester.pumpAndSettle();
+
+        expect(
+          router.routeInformationProvider.value.uri.path,
+          recovery ? AppRoutes.resetPassword : AppRoutes.login,
+        );
+        expect(cubit.isClosed, isTrue);
+        expect(find.byType(ProviderDetailsStep), findsNothing);
+        expect(find.byType(ProviderVerificationStep), findsNothing);
+        expect(find.text('provider.skipped_notice'.tr()), findsNothing);
+        expect(repository.submissions, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final status in [
+    ProviderVerificationStatus.pending,
+    ProviderVerificationStatus.verified,
+  ]) {
+    testWidgets('a ${status.name} provider has no certificate skip action', (
+      tester,
+    ) async {
+      final auth = DemoAuthRepository();
+      final repository = _DelayedRepository(auth);
+      await _pumpApp(tester, auth: auth, repository: repository);
+      final cubit = _cubit(tester);
+      final profile = cubit.state.profile!;
+      repository.delayedLoad = Completer()
+        ..complete(
+          right(
+            profile.copyWith(
+              verification: ProviderVerification(
+                id: 'review',
+                documentPath: '${profile.userId}/evidence.png',
+                mimeType: _document.mimeType,
+                sizeBytes: _document.sizeBytes,
+                status: status,
+                submittedAt: DateTime.utc(2026, 10, 18),
+              ),
+            ),
+          ),
+        );
+      await cubit.load();
+      cubit.setStep(2);
+      await tester.pumpAndSettle();
+
+      expect(_key('provider-skip-certificate'), findsNothing);
+      expect(_key('provider-pick-document'), findsNothing);
+      expect(_key('provider-consent'), findsNothing);
+      expect(cubit.state.profile!.canSubmit, isFalse);
+      expect(repository.saves, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets(
     'partial saved drafts resume after leaving; unsaved exits require confirmation',

@@ -14,7 +14,7 @@ claims, AI actions, or unavailable booking flows.
 - **Dark mode:** Light and dark themes are supported; app can follow system brightness. Use semantic colors — do not branch on brightness in widgets for basic surfaces.
 - **Customization:** Global `ThemeData` lives in `lib/src/theme/theme.dart` — avoid one-off `ThemeData` overrides in feature widgets.
 
-- **Palette:** obsidian `#0B132B`, cool canvas `#F7F9FB`, white/pale-blue cards,
+- **Palette:** obsidian `#0B132B`, slate canvas `#E2E8F0`, white cards,
   amber `#FEA619` accents, and semantic emerald success states. The dark theme
   supplies equivalent readable roles; reuse `AppPalettes` and `ColorScheme`.
 
@@ -26,6 +26,24 @@ claims, AI actions, or unavailable booking flows.
 - Use `context.appColors` for semantic extensions: `success`, `warning`, `info`, and their `on*` / container variants (see `lib/src/theme/color_schemes.dart`).
 - Definitions: `lib/src/theme/color_schemes.dart`, applied through `lib/src/theme/theme.dart`.
 - **Do not** hardcode hex colors in widgets — use theme roles or `appColors`.
+
+Surface hierarchy is shared across features, not recreated on each page:
+
+| Role | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `surface` | `#E2E8F0` | `#0B1220` | Page canvas |
+| `surfaceContainerLowest` | `#FFFFFF` | `#1B2B40` | Cards, app bar, navigation, dialogs |
+| `surfaceContainerLow` | `#E5EDF7` | `#293F59` | Inset fields and secondary panels |
+| `surfaceContainerHighest` | `#BED0E5` | `#405D7D` | Distinct read-only/retained snapshots |
+| `outlineVariant` | `#A9BDD3` | `#526B89` | Card edges and dividers |
+| `outline` | `#667B93` | `#9EB2CA` | Resting input and outlined-control boundaries |
+
+Use the same outlined `CardTheme` shape for `Card` and `AppCard`. Resting text
+fields and native dropdowns inherit filled, outlined `InputDecorationTheme`
+surfaces; focus strengthens the existing amber border rather than relying on a
+barely visible fill change. Keep semantic status containers and intentional dark
+hero panels distinct. Do not flatten nested published snapshots to ordinary white
+cards or add heavy shadows/opaque decorations behind Material controls.
 
 ---
 
@@ -153,7 +171,10 @@ and keyboards. Feed, comparison, quote history, and job lists are bounded/lazy;
 refresh errors retain rows rather than replacing them with a loading page.
 Keep expansion-state keys separate from scroll-position keys in PageStorage.
 
-Publication fields start blank and are distinct from private request details.
+New request forms explicitly review the public description/city before their
+single posting action. Older unpublished requests retain blank, separate public
+fields in Offers. Keep the address, preferred time, appliance metadata and photos
+out of the public projection.
 Acceptance previews the exact quote and explains selected-provider disclosure.
 Do not show request photos, credentials, contact fields, fictional ratings, ETA,
 payment controls, or fabricated progress in marketplace cards. Render actual job

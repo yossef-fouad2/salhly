@@ -17,6 +17,8 @@ class ServiceRequestProblemStep extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const _ApplianceChoices(),
+        SizedBox(height: AppSpacing.md),
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -46,7 +48,7 @@ class ServiceRequestProblemStep extends StatelessWidget {
                 initialValue: cubit.state.draft.description,
                 minLines: 4,
                 maxLines: 8,
-                maxLength: 2000,
+                maxLength: 1000,
                 enabled: enabled,
                 keyboardType: TextInputType.multiline,
                 onChanged: cubit.updateDescription,
@@ -59,6 +61,97 @@ class ServiceRequestProblemStep extends StatelessWidget {
       ],
     );
   }
+}
+
+class _ApplianceChoices extends StatelessWidget {
+  const _ApplianceChoices();
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) => BlocBuilder<ServiceRequestFormCubit, ServiceRequestFormState>(
+    buildWhen: (previous, current) =>
+        previous.canEdit != current.canEdit ||
+        previous.appliances != current.appliances ||
+        previous.applianceCategories != current.applianceCategories ||
+        previous.categories != current.categories ||
+        previous.appliancesLoading != current.appliancesLoading ||
+        previous.appliancesLoaded != current.appliancesLoaded ||
+        previous.applianceMessage != current.applianceMessage ||
+        previous.draft.applianceId != current.draft.applianceId,
+    builder: (context, state) {
+      final cubit = context.read<ServiceRequestFormCubit>();
+      return AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'requests.appliance_question'.tr(),
+              style: context.textTheme.titleMedium,
+            ),
+            SizedBox(height: AppSpacing.sm),
+            Text('requests.appliance_hint'.tr()),
+            SizedBox(height: AppSpacing.md),
+            if (state.appliancesLoading)
+              LinearProgressIndicator(semanticsLabel: 'common.loading'.tr()),
+            if (state.appliancesLoaded && state.applianceOptions.isEmpty)
+              Text('requests.appliance_empty'.tr()),
+            if (state.appliancesLoaded && state.applianceOptions.isNotEmpty)
+              DropdownButtonFormField<String>(
+                key: ValueKey('request-appliance-${state.draft.applianceId}'),
+                initialValue: state.draft.applianceId,
+                isExpanded: true,
+                hint: Text('requests.appliance_none'.tr()),
+                items: [
+                  for (final appliance in state.applianceOptions)
+                    DropdownMenuItem(
+                      value: appliance.id,
+                      child: Text(
+                        appliance.label,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: state.canEdit && !state.appliancesLoading
+                    ? (id) {
+                        if (id != null) cubit.selectAppliance(id);
+                      }
+                    : null,
+              ),
+            if (state.applianceMessage != null) ...[
+              SizedBox(height: AppSpacing.sm),
+              Semantics(
+                liveRegion: true,
+                child: Text(state.applianceMessage!.tr()),
+              ),
+            ],
+            Wrap(
+              spacing: AppSpacing.sm,
+              children: [
+                if (state.draft.applianceId != null)
+                  TextButton(
+                    key: const ValueKey('request-clear-appliance'),
+                    onPressed: state.canEdit ? cubit.clearAppliance : null,
+                    child: Text('requests.appliance_clear'.tr()),
+                  ),
+                if (!state.appliancesLoaded ||
+                    state.applianceMessage != null ||
+                    state.applianceOptions.isNotEmpty)
+                  TextButton.icon(
+                    key: const ValueKey('request-retry-appliances'),
+                    onPressed: state.canEdit && !state.appliancesLoading
+                        ? cubit.loadAppliances
+                        : null,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: Text('common.retry'.tr()),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _CategoryChoices extends StatelessWidget {

@@ -34,9 +34,13 @@ class ServiceRequestHistoryState extends Equatable {
 }
 
 class ServiceRequestHistoryCubit extends Cubit<ServiceRequestHistoryState> {
-  ServiceRequestHistoryCubit({required this.userId, required this._repository})
-    : super(const ServiceRequestHistoryState());
+  ServiceRequestHistoryCubit({
+    required this.userId,
+    required this._repository,
+    this.applianceId,
+  }) : super(const ServiceRequestHistoryState());
   final String userId;
+  final String? applianceId;
   final ServiceRequestRepository _repository;
 
   Future<void> refresh() => _load(more: false);
@@ -59,19 +63,36 @@ class ServiceRequestHistoryCubit extends Cubit<ServiceRequestHistoryState> {
     );
     final result = await _repository.loadRequests(
       userId: userId,
+      applianceId: applianceId,
       before: more ? state.items.last : null,
     );
     if (isClosed) return;
     result.fold(
       (failure) => emit(
         ServiceRequestHistoryState(
-          items: state.items,
+          items: failure.message == 'requests.errors.access'
+              ? const []
+              : state.items,
           loaded: state.loaded,
-          hasMore: state.hasMore,
+          hasMore: failure.message == 'requests.errors.access'
+              ? false
+              : state.hasMore,
           errorMessage: failure.message,
         ),
       ),
       (page) {
+        if (page.items.any(
+          (item) =>
+              item.customerId != userId ||
+              (applianceId != null && item.applianceId != applianceId),
+        )) {
+          emit(
+            const ServiceRequestHistoryState(
+              errorMessage: 'requests.errors.access',
+            ),
+          );
+          return;
+        }
         final records = {
           if (more)
             for (final request in state.items) request.id: request,

@@ -87,7 +87,7 @@ class AppButton extends StatelessWidget {
       ButtonVariant.outline => (
         Colors.transparent,
         cs.primary,
-        BorderSide(color: cs.outlineVariant),
+        BorderSide(color: cs.outline),
       ),
       ButtonVariant.ghost => (Colors.transparent, cs.primary, null),
       ButtonVariant.danger => (cs.error, cs.onError, null),

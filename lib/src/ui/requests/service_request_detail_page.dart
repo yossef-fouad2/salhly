@@ -1,5 +1,6 @@
 import '../../data/models/service_request.dart';
 import '../../data/models/user_model.dart';
+import '../../data/repositories/marketplace_repository.dart';
 import '../../data/repositories/service_request_repository.dart';
 import '../../imports/imports.dart';
 import '../../shared/motion/app_motion.dart';
@@ -23,6 +24,7 @@ class ServiceRequestDetailPage extends StatelessWidget {
       userId: userId,
       requestId: requestId,
       repository: context.read<ServiceRequestRepository>(),
+      marketplaceRepository: context.read<MarketplaceRepository>(),
     )..load(),
     child: _DetailView(userId: userId),
   );
@@ -251,6 +253,26 @@ class _DetailViewState extends State<_DetailView> {
                                   ),
                                   style: context.textTheme.bodyLarge,
                                 ),
+                                if (request.applianceId != null) ...[
+                                  SizedBox(height: AppSpacing.sm),
+                                  Text('requests.appliance_linked'.tr()),
+                                  TextButton.icon(
+                                    key: const ValueKey(
+                                      'request-detail-appliance',
+                                    ),
+                                    onPressed: state.busy
+                                        ? null
+                                        : () => context.pushNamed(
+                                            AppRouteNames.customerAppliances,
+                                            queryParameters: {
+                                              'applianceId':
+                                                  request.applianceId!,
+                                            },
+                                          ),
+                                    icon: const Icon(Icons.kitchen_outlined),
+                                    label: Text('requests.appliance_view'.tr()),
+                                  ),
+                                ],
                                 SizedBox(height: AppSpacing.md),
                                 Text(
                                   'requests.created_at'.tr(
@@ -365,6 +387,37 @@ class _DetailViewState extends State<_DetailView> {
                             ),
                           ),
                           SizedBox(height: AppSpacing.md),
+                          if (state.bookingLoading)
+                            LinearProgressIndicator(
+                              semanticsLabel: 'common.loading'.tr(),
+                            ),
+                          if (state.bookingError != null) ...[
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(state.bookingError!.tr()),
+                            ),
+                            TextButton(
+                              key: const ValueKey('request-retry-booking'),
+                              onPressed: state.busy ? null : cubit.loadBooking,
+                              child: Text('common.retry'.tr()),
+                            ),
+                          ],
+                          if (state.job != null) ...[
+                            AppButton(
+                              key: const ValueKey('request-open-booking'),
+                              label: 'bookings.view'.tr(),
+                              prefixIcon: const Icon(
+                                Icons.receipt_long_outlined,
+                              ),
+                              onPressed: state.busy
+                                  ? null
+                                  : () => context.pushNamed(
+                                      AppRouteNames.jobDetail,
+                                      pathParameters: {'jobId': state.job!.id},
+                                    ),
+                            ),
+                            SizedBox(height: AppSpacing.sm),
+                          ],
                           AppButton(
                             key: const ValueKey('request-open-quotes'),
                             label: 'marketplace.request_quotes'.tr(),

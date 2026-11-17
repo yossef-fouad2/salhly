@@ -6,6 +6,7 @@ import '../../imports/imports.dart';
 import '../auth/bloc/session_bloc.dart';
 import 'customer_quotes_cubit.dart';
 import 'marketplace_widgets.dart';
+import 'offer_provider_widgets.dart';
 
 class CustomerQuotesPage extends StatelessWidget {
   const CustomerQuotesPage({
@@ -46,7 +47,7 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
 
   Future<void> _accept(ProviderQuote quote) async {
     final cubit = context.read<CustomerQuotesCubit>();
-    if (!cubit.state.canAccept) return;
+    if (!cubit.state.canAccept || cubit.state.errorMessage != null) return;
     final accepted = await marketplaceConfirm(
       context,
       titleKey: 'marketplace.accept_title',
@@ -58,13 +59,97 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
     await cubit.accept(quote, consent: true);
   }
 
-  Future<void> _openJob(ServiceJob job) async {
+  Future<void> _viewProfile(ProviderQuote quote) async {
     final cubit = context.read<CustomerQuotesCubit>();
-    await context.pushNamed(
-      AppRouteNames.jobDetail,
-      pathParameters: {'jobId': job.id},
+    if (!cubit.state.canNavigate) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) =>
+          BlocBuilder<CustomerQuotesCubit, CustomerQuotesState>(
+            bloc: cubit,
+            builder: (context, state) {
+              if (state.revoked) return const SizedBox.shrink();
+              final profile = state.providers[quote.providerId];
+              return SingleChildScrollView(
+                padding: EdgeInsets.all(AppSpacing.pagePadding),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OfferProviderIdentity(
+                      name: quote.providerName,
+                      specialty:
+                          state.book?.listing?.categoryName(
+                            context.locale.languageCode,
+                          ) ??
+                          '',
+                      profile: profile,
+                    ),
+                    SizedBox(height: AppSpacing.lg),
+                    if (state.profilesLoading)
+                      LinearProgressIndicator(
+                        semanticsLabel: 'offer_profile.loading'.tr(),
+                      )
+                    else if (profile == null) ...[
+                      Text('offer_profile.unavailable'.tr()),
+                      TextButton(
+                        onPressed: cubit.loadProfiles,
+                        child: Text('common.retry'.tr()),
+                      ),
+                    ] else ...[
+                      Text(
+                        'offer_profile.about'.tr(),
+                        style: context.textTheme.titleMedium,
+                      ),
+                      Text(
+                        profile.bio.isEmpty
+                            ? 'offer_profile.no_bio'.tr()
+                            : profile.bio,
+                      ),
+                      SizedBox(height: AppSpacing.md),
+                      Text(
+                        'offer_profile.areas'.tr(),
+                        style: context.textTheme.titleMedium,
+                      ),
+                      Text(
+                        profile.serviceAreas.isEmpty
+                            ? 'offer_profile.no_areas'.tr()
+                            : profile.serviceAreas.join(', '),
+                      ),
+                      SizedBox(height: AppSpacing.md),
+                      Text('bookings.appointment_note'.tr()),
+                    ],
+                    SizedBox(height: AppSpacing.md),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text('common.close'.tr()),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
     );
-    if (!cubit.isClosed) await cubit.refresh();
+  }
+
+  Future<void> _openContext(
+    String routeName, {
+    required Map<String, String> pathParameters,
+  }) async {
+    final cubit = context.read<CustomerQuotesCubit>();
+    if (!cubit.state.canNavigate) return;
+    await marketplaceOpenContext(
+      context,
+      routeName,
+      pathParameters: pathParameters,
+    );
+    if (mounted &&
+        !cubit.isClosed &&
+        ModalRoute.isCurrentOf(context) != false) {
+      await cubit.refresh();
+    }
   }
 
   void _listen(BuildContext context, CustomerQuotesState state) {
@@ -88,6 +173,9 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
       listener: _listen,
       buildWhen: (previous, current) =>
           previous.book != current.book ||
+          previous.providers != current.providers ||
+          previous.profilesLoading != current.profilesLoading ||
+          previous.profilesFailed != current.profilesFailed ||
           previous.operation != current.operation ||
           previous.uncertain != current.uncertain ||
           previous.revoked != current.revoked ||
@@ -99,7 +187,8 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
           userId: widget.userId,
           busy:
               state.operation == CustomerQuotesOperation.publishing ||
-              state.operation == CustomerQuotesOperation.accepting,
+              state.operation == CustomerQuotesOperation.accepting ||
+              state.operation == CustomerQuotesOperation.generatingSamples,
           uncertain: state.uncertain,
           dirty: state.hasUnsavedChanges,
           fallbackRoute: AppRouteNames.serviceRequests,
@@ -132,7 +221,10 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
                           loading:
                               state.operation ==
                               CustomerQuotesOperation.loading,
-                          errorMessage: state.errorMessage,
+                          errorMessage: marketplaceErrorKey(
+                            state.errorMessage,
+                            customer: true,
+                          ),
                           uncertain: state.uncertain,
                           onRetry: state.busy || state.revoked
                               ? null
@@ -142,6 +234,21 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
                         ),
                         if (context.read<MarketplaceRepository>().isDemo)
                           const MarketplaceDemoNotice(),
+                        AppButton(
+                          key: const ValueKey('marketplace-open-request'),
+                          label: 'bookings.request'.tr(),
+                          variant: ButtonVariant.outline,
+                          prefixIcon: const Icon(Icons.description_outlined),
+                          onPressed: state.canNavigate
+                              ? () => _openContext(
+                                  AppRouteNames.serviceRequestDetail,
+                                  pathParameters: {
+                                    'requestId': widget.requestId,
+                                  },
+                                )
+                              : null,
+                        ),
+                        SizedBox(height: AppSpacing.lg),
                         if (book != null &&
                             book.listing == null &&
                             book.requestStatus == ServiceRequestStatus.open)
@@ -163,9 +270,12 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
                         if (book?.job != null) ...[
                           _AcceptedJobCard(
                             job: book!.job!,
-                            onOpen: state.busy || state.uncertain
-                                ? null
-                                : () => _openJob(book.job!),
+                            onOpen: state.canNavigate
+                                ? () => _openContext(
+                                    AppRouteNames.jobDetail,
+                                    pathParameters: {'jobId': book.job!.id},
+                                  )
+                                : null,
                           ),
                           SizedBox(height: AppSpacing.lg),
                         ],
@@ -180,6 +290,37 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
                         if (book?.listing != null && book?.job == null) ...[
                           if (book?.requestStatus ==
                               ServiceRequestStatus.open) ...[
+                            if (context
+                                .read<MarketplaceRepository>()
+                                .isDemo) ...[
+                              AppCard(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Text('marketplace.sample_note'.tr()),
+                                    SizedBox(height: AppSpacing.md),
+                                    AppButton(
+                                      key: const ValueKey(
+                                        'generate-sample-offers',
+                                      ),
+                                      label: 'marketplace.sample_generate'.tr(),
+                                      variant: ButtonVariant.outline,
+                                      isLoading:
+                                          state.operation ==
+                                          CustomerQuotesOperation
+                                              .generatingSamples,
+                                      onPressed:
+                                          state.canAccept &&
+                                              state.errorMessage == null
+                                          ? cubit.generateSampleOffers
+                                          : null,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(height: AppSpacing.lg),
+                            ],
                             AppButton(
                               key: const ValueKey(
                                 'matching-open-request-matches',
@@ -189,15 +330,14 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
                               prefixIcon: const Icon(
                                 Icons.people_outline_rounded,
                               ),
-                              onPressed:
-                                  state.busy || state.uncertain || state.revoked
-                                  ? null
-                                  : () => context.pushNamed(
+                              onPressed: state.canNavigate
+                                  ? () => _openContext(
                                       AppRouteNames.requestMatches,
                                       pathParameters: {
                                         'requestId': widget.requestId,
                                       },
-                                    ),
+                                    )
+                                  : null,
                             ),
                             SizedBox(height: AppSpacing.lg),
                           ],
@@ -244,10 +384,29 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
                     padding: EdgeInsets.only(bottom: AppSpacing.md),
                     child: MarketplaceQuoteCard(
                       quote: quote,
+                      identity: OfferProviderIdentity(
+                        name: quote.providerName,
+                        specialty:
+                            book.listing?.categoryName(
+                              context.locale.languageCode,
+                            ) ??
+                            '',
+                        profile: state.providers[quote.providerId],
+                      ),
+                      secondaryAction: TextButton(
+                        key: ValueKey('view-provider-${quote.providerId}'),
+                        onPressed: state.canNavigate
+                            ? () => _viewProfile(quote)
+                            : null,
+                        child: Text('offer_profile.view'.tr()),
+                      ),
                       showAccept:
                           quote.status == QuoteStatus.pending &&
-                          book.requestStatus == ServiceRequestStatus.open,
-                      onAccept: state.canAccept ? () => _accept(quote) : null,
+                          book.requestStatus == ServiceRequestStatus.open &&
+                          book.job == null,
+                      onAccept: state.canAccept && state.errorMessage == null
+                          ? () => _accept(quote)
+                          : null,
                     ),
                   );
                 },
@@ -358,6 +517,11 @@ class _AcceptedJobCard extends StatelessWidget {
         Text(job.providerName, style: context.textTheme.titleMedium),
         SizedBox(height: AppSpacing.sm),
         Text('marketplace.job_status.${job.status.wireName}'.tr()),
+        if (job.status != JobStatus.completed &&
+            job.status != JobStatus.cancelled) ...[
+          SizedBox(height: AppSpacing.sm),
+          Text('bookings.appointment_note'.tr()),
+        ],
         SizedBox(height: AppSpacing.md),
         MarketplaceTerms(
           amountMinor: job.amountMinor,
@@ -366,13 +530,22 @@ class _AcceptedJobCard extends StatelessWidget {
         ),
         SizedBox(height: AppSpacing.md),
         Text(
+          'bookings.accepted_version'.tr(
+            namedArgs: {
+              'revision': marketplaceNumber(context, job.quoteRevision),
+            },
+          ),
+          style: context.textTheme.bodySmall,
+        ),
+        SizedBox(height: AppSpacing.sm),
+        Text(
           'marketplace.frozen_terms'.tr(),
           style: context.textTheme.bodySmall,
         ),
         SizedBox(height: AppSpacing.md),
         AppButton(
           key: const ValueKey('marketplace-open-assigned-job'),
-          label: 'marketplace.view_job'.tr(),
+          label: 'bookings.view'.tr(),
           onPressed: onOpen,
         ),
       ],

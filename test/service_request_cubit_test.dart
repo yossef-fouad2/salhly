@@ -8,12 +8,18 @@ import 'package:salahly/src/data/models/service_request.dart';
 import 'package:salahly/src/data/repositories/catalog_repository.dart';
 import 'package:salahly/src/data/repositories/demo_auth_repository.dart';
 import 'package:salahly/src/data/repositories/service_request_repository.dart';
+import 'package:salahly/src/data/repositories/marketplace_repository.dart';
+import 'package:salahly/src/data/models/marketplace.dart';
 import 'package:salahly/src/services/request_photo_picker.dart';
+import 'package:salahly/src/services/request_location_service.dart';
 import 'package:salahly/src/ui/requests/service_request_detail_cubit.dart';
 import 'package:salahly/src/ui/requests/service_request_form_cubit.dart';
 import 'package:salahly/src/ui/requests/service_request_history_cubit.dart';
+import 'package:salahly/src/ui/auth/bloc/session_bloc.dart';
 import 'package:salahly/src/utils/failure.dart';
 import 'package:salahly/src/utils/typedefs.dart';
+
+import 'maintenance_ui_fakes.dart';
 
 final _now = DateTime.utc(2026, 11, 1, 12);
 const _owner = 'customer-a';
@@ -94,6 +100,7 @@ class _Repository extends ServiceRequestRepository {
   @override
   FutureEither<ServiceRequestPage> loadRequests({
     required String userId,
+    String? applianceId,
     ServiceRequest? before,
     int limit = 20,
   }) async {
@@ -139,6 +146,37 @@ class _Repository extends ServiceRequestRepository {
   }
 }
 
+class _Marketplace extends MarketplaceRepository {
+  _Marketplace() : super(authRepository: DemoAuthRepository());
+  final attempts = <({String id, String user, String summary, String city})>[];
+  Failure? failure;
+  @override
+  FutureEither<MarketplaceListing> publishListing(
+    String requestId, {
+    required String userId,
+    required String summary,
+    required String city,
+    required bool consent,
+  }) async {
+    expect(consent, isTrue);
+    attempts.add((id: requestId, user: userId, summary: summary, city: city));
+    if (failure != null) return left(failure!);
+    return right(
+      MarketplaceListing(
+        requestId: requestId,
+        categoryId: 'demo-plumbing',
+        categoryNameEn: 'Plumbing',
+        categoryNameAr: 'Plumbing',
+        categoryIconKey: 'plumbing',
+        summary: summary,
+        city: city,
+        publishedAt: _now,
+        requestStatus: ServiceRequestStatus.open,
+      ),
+    );
+  }
+}
+
 class _Picker extends RequestPhotoPicker {
   int calls = 0;
   bool cancel = false;
@@ -176,7 +214,303 @@ void _complete(ServiceRequestFormCubit cubit) {
   cubit.setConsent(true);
 }
 
+class _Location extends RequestLocationService {
+  int calls = 0;
+  final pending = Completer<Either<Failure, RequestLocation>>();
+  @override
+  FutureEither<RequestLocation> locate({bool Function()? isActive}) {
+    calls++;
+    return pending.future;
+  }
+}
+
 void main() {
+  for (final operation in ['photo', 'appliances']) {
+    test('revoked form ignores delayed $operation result', () async {
+      final auth = DemoAuthRepository();
+      await auth.login(
+        email: DemoAuthRepository.customerEmail,
+        password: DemoAuthRepository.demoPassword,
+      );
+      final session = SessionBloc(repository: auth);
+      await session.stream.firstWhere(
+        (state) => state.status == SessionStatus.authenticated,
+      );
+      final picker = _Picker()..pending = Completer();
+      final maintenance = MaintenanceUiRepository(auth)
+        ..pendingApplianceRead = Completer();
+      final cubit = ServiceRequestFormCubit(
+        userId: session.state.user!.id,
+        repository: _Repository(),
+        catalog: _Catalog(),
+        photoPicker: picker,
+        maintenanceRepository: maintenance,
+        session: session,
+      );
+      final pending = operation == 'photo'
+          ? cubit.pickPhoto()
+          : cubit.loadAppliances();
+      final loggedOut = session.stream.firstWhere(
+        (state) => state.status != SessionStatus.authenticated,
+      );
+      await auth.logout();
+      await loggedOut;
+      await Future<void>.delayed(Duration.zero);
+      final cleared = cubit.state;
+      if (operation == 'photo') {
+        picker.pending!.complete(right(_photo()));
+      } else {
+        maintenance.pendingApplianceRead!.complete(
+          right([maintenanceUiAppliance()]),
+        );
+      }
+      await pending;
+      expect(cubit.state, cleared);
+      expect(cubit.state.draft.photos, isEmpty);
+      expect(cubit.state.appliances, isEmpty);
+      expect(maintenance.catalogLoads, 0);
+      await cubit.close();
+      await maintenance.dispose();
+      await session.close();
+      await auth.dispose();
+    });
+  }
+
+  test('old session cannot receive pending location after logout', () async {
+    final auth = DemoAuthRepository();
+    await auth.login(
+      email: DemoAuthRepository.customerEmail,
+      password: DemoAuthRepository.demoPassword,
+    );
+    final session = SessionBloc(repository: auth);
+    await session.stream.firstWhere(
+      (state) => state.status == SessionStatus.authenticated,
+    );
+    final location = _Location();
+    final cubit = ServiceRequestFormCubit(
+      userId: session.state.user!.id,
+      repository: _Repository(),
+      catalog: _Catalog(),
+      photoPicker: _Picker(),
+      locationService: location,
+      session: session,
+    );
+    final pending = cubit.useCurrentLocation();
+    final loggedOut = session.stream.firstWhere(
+      (state) => state.status != SessionStatus.authenticated,
+    );
+    await auth.logout();
+    await loggedOut;
+    await Future<void>.delayed(Duration.zero);
+    location.pending.complete(
+      right(const RequestLocation(city: 'Cairo', address: 'Private road')),
+    );
+    await pending;
+    expect(cubit.state.draft.city, isEmpty);
+    expect(cubit.state.draft.address, isEmpty);
+    await cubit.close();
+    await session.close();
+  });
+  test(
+    'location preserves edits including edit then undo and resets consent',
+    () async {
+      final location = _Location();
+      final cubit = ServiceRequestFormCubit(
+        userId: _owner,
+        repository: _Repository(),
+        catalog: _Catalog(),
+        photoPicker: _Picker(),
+        locationService: location,
+      );
+      await cubit.load();
+      expect(location.calls, 0);
+      cubit.updateCity('Manual');
+      cubit.setConsent(true);
+      final pending = cubit.useCurrentLocation();
+      await cubit.useCurrentLocation();
+      expect(location.calls, 1);
+      cubit.updateCity('Changed');
+      cubit.updateCity('Manual');
+      location.pending.complete(
+        right(const RequestLocation(city: 'Cairo', address: '12 Road')),
+      );
+      await pending;
+      expect(cubit.state.draft.city, 'Manual');
+      expect(cubit.state.draft.address, '12 Road');
+      expect(cubit.state.draft.consent, isFalse);
+      expect(
+        cubit.state.locationMessage,
+        'requests.device_location.edits_kept',
+      );
+      await cubit.close();
+    },
+  );
+
+  test('location failure retains manual entries and consent', () async {
+    final location = _Location();
+    final cubit = ServiceRequestFormCubit(
+      userId: _owner,
+      repository: _Repository(),
+      catalog: _Catalog(),
+      photoPicker: _Picker(),
+      locationService: location,
+    );
+    cubit.updateCity('Giza');
+    cubit.updateAddress('My manual address');
+    cubit.setConsent(true);
+    final draft = cubit.state.draft;
+    final pending = cubit.useCurrentLocation();
+    location.pending.complete(
+      left(const ServerFailure('requests.device_location.denied')),
+    );
+    await pending;
+    expect(cubit.state.draft, draft);
+    expect(cubit.state.canEdit, isTrue);
+    await cubit.close();
+  });
+
+  test('late location completion after close is ignored', () async {
+    final location = _Location();
+    final cubit = ServiceRequestFormCubit(
+      userId: _owner,
+      repository: _Repository(),
+      catalog: _Catalog(),
+      photoPicker: _Picker(),
+      locationService: location,
+    );
+    final pending = cubit.useCurrentLocation();
+    await cubit.close();
+    location.pending.complete(
+      right(const RequestLocation(city: 'Cairo', address: '12 Road')),
+    );
+    await pending;
+    expect(cubit.state.draft.city, isEmpty);
+  });
+  test(
+    'account switch during save prevents publication and clears draft',
+    () async {
+      final auth = DemoAuthRepository();
+      await auth.login(
+        email: DemoAuthRepository.customerEmail,
+        password: DemoAuthRepository.demoPassword,
+      );
+      final session = SessionBloc(repository: auth);
+      await session.stream.firstWhere(
+        (state) => state.status == SessionStatus.authenticated,
+      );
+      final repository = _Repository()..pendingSubmit = Completer();
+      final marketplace = _Marketplace();
+      final cubit = ServiceRequestFormCubit(
+        userId: session.state.user!.id,
+        repository: repository,
+        catalog: _Catalog(),
+        photoPicker: _Picker(),
+        marketplaceRepository: marketplace,
+        session: session,
+        now: () => _now,
+      );
+      await cubit.load();
+      _complete(cubit);
+      final saved = _saved(cubit.state.draft);
+      final submitting = cubit.submit();
+      final signedOut = session.stream.firstWhere(
+        (state) => state.status != SessionStatus.authenticated,
+      );
+      await auth.logout();
+      await signedOut;
+      await Future<void>.delayed(Duration.zero);
+      repository.pendingSubmit!.complete(right(saved));
+      await submitting;
+      expect(marketplace.attempts, isEmpty);
+      expect(cubit.state.submitted, isNull);
+      expect(cubit.state.draft.description, isEmpty);
+      await cubit.close();
+      await session.close();
+      await auth.dispose();
+    },
+  );
+  group('single action publication', () {
+    late _Repository repository;
+    late _Marketplace marketplace;
+    late ServiceRequestFormCubit cubit;
+    setUp(() async {
+      repository = _Repository();
+      marketplace = _Marketplace();
+      cubit = ServiceRequestFormCubit(
+        userId: _owner,
+        repository: repository,
+        catalog: _Catalog(),
+        photoPicker: _Picker(),
+        marketplaceRepository: marketplace,
+        now: () => _now,
+      );
+      await cubit.load();
+      _complete(cubit);
+    });
+    tearDown(() => cubit.close());
+
+    test(
+      'one action saves private data and publishes only description and city',
+      () async {
+        await cubit.pickPhoto();
+        cubit.setConsent(true);
+        final draft = cubit.state.draft;
+        await cubit.submit();
+        expect(repository.submissions, 1);
+        expect(cubit.state.submitted?.id, draft.id);
+        expect(marketplace.attempts.single.summary, draft.description);
+        expect(marketplace.attempts.single.city, draft.city);
+        expect(repository.submittedDraft?.address, draft.address);
+        expect(cubit.state.submitted?.photos, hasLength(1));
+        expect(
+          marketplace.attempts.single.summary,
+          isNot(contains(draft.address)),
+        );
+      },
+    );
+
+    test('no consent and overlength public text make no writes', () async {
+      cubit.setConsent(false);
+      await cubit.submit();
+      expect(repository.submissions, 0);
+      cubit.updateDescription('x' * 1001);
+      cubit.setConsent(true);
+      await cubit.submit();
+      expect(repository.submissions, 0);
+      expect(marketplace.attempts, isEmpty);
+    });
+
+    test('failed publication retries canonical saved request without retyping or duplicate save', () async {
+      marketplace.failure = const ServerFailure('marketplace.errors.uncertain');
+      final draft = cubit.state.draft;
+      await cubit.submit();
+      expect(cubit.state.submitted, isNull);
+      expect(cubit.state.saved?.id, draft.id);
+      expect(cubit.state.canEdit, isFalse);
+      cubit.updateDescription('must not replace reviewed text');
+      cubit.setConsent(false);
+      marketplace.failure = null;
+      await cubit.submit();
+      expect(repository.submissions, 1);
+      expect(marketplace.attempts, hasLength(2));
+      expect(marketplace.attempts.first, marketplace.attempts.last);
+      expect(cubit.state.submitted?.id, draft.id);
+    });
+
+    test('uncertain private save never publishes until reconciled', () async {
+      repository.failure = const ServerFailure(
+        'requests.errors.submit_uncertain',
+      );
+      final draft = cubit.state.draft;
+      await cubit.submit();
+      expect(marketplace.attempts, isEmpty);
+      expect(cubit.state.submitted, isNull);
+      repository.failure = null;
+      await cubit.submit();
+      expect(repository.submittedDraft, same(draft));
+      expect(marketplace.attempts.single.id, draft.id);
+    });
+  });
   group('local request form', () {
     late _Repository repository;
     late _Picker picker;

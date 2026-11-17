@@ -1,4 +1,5 @@
 import '../../data/models/marketplace.dart';
+import '../../data/models/user_model.dart';
 import '../../data/repositories/marketplace_repository.dart';
 import '../../imports/imports.dart';
 import '../auth/bloc/session_bloc.dart';
@@ -28,24 +29,67 @@ class _JobDetailView extends StatelessWidget {
 
   Future<void> _transition(BuildContext context, JobStatus target) async {
     final cubit = context.read<JobDetailCubit>();
-    if (cubit.state.busy || cubit.state.uncertain) return;
+    if (cubit.state.busy ||
+        cubit.state.uncertain ||
+        cubit.state.revoked ||
+        !cubit.state.actions.contains(target)) {
+      return;
+    }
+    final customer = cubit.state.job?.customerId == userId;
+    final actionKey = customer && target == JobStatus.cancelled
+        ? 'bookings.cancel'
+        : 'marketplace.job_action.${target.wireName}';
     final confirmed = await marketplaceConfirm(
       context,
-      titleKey: 'marketplace.job_action.${target.wireName}',
-      bodyKey: 'marketplace.job_confirm.${target.wireName}',
-      confirmKey: 'marketplace.job_action.${target.wireName}',
+      titleKey: actionKey,
+      bodyKey: customer
+          ? 'bookings.confirm.${target.wireName}'
+          : 'marketplace.job_confirm.${target.wireName}',
+      confirmKey: actionKey,
     );
     if (context.mounted && confirmed && !cubit.isClosed) {
       await cubit.transition(target);
     }
   }
 
+  Future<void> _openContext(BuildContext context, String routeName) async {
+    final cubit = context.read<JobDetailCubit>();
+    final job = cubit.state.job;
+    if (job?.customerId != userId ||
+        cubit.state.busy ||
+        cubit.state.uncertain ||
+        cubit.state.revoked) {
+      return;
+    }
+    await marketplaceOpenContext(
+      context,
+      routeName,
+      pathParameters: {'requestId': job!.requestId},
+    );
+    if (context.mounted &&
+        !cubit.isClosed &&
+        ModalRoute.isCurrentOf(context) != false) {
+      await cubit.load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<JobDetailCubit>();
+    final customerAccount = context.select(
+      (SessionBloc bloc) => bloc.state.user?.role == UserRole.customer,
+    );
     return BlocBuilder<JobDetailCubit, JobDetailState>(
       builder: (context, state) {
         final job = state.job;
+        // A loaded participant identity takes precedence over the profile role.
+        final customer = job == null
+            ? customerAccount
+            : job.customerId == userId;
+        final errorMessage = marketplaceErrorKey(
+          state.errorMessage,
+          customer: customer,
+        );
         return MarketplaceExitScope(
           userId: userId,
           busy: state.transitioning,
@@ -54,7 +98,9 @@ class _JobDetailView extends StatelessWidget {
           fallbackRoute: AppRouteNames.jobs,
           builder: (back) => MarketplaceScaffold(
             userId: userId,
-            titleKey: 'marketplace.job_title',
+            titleKey: customer
+                ? 'bookings.detail_title'
+                : 'marketplace.job_title',
             onBack: back,
             onRefresh: state.busy || state.uncertain || state.revoked
                 ? null
@@ -62,22 +108,22 @@ class _JobDetailView extends StatelessWidget {
             child: job == null
                 ? state.loading || state.transitioning
                       ? AppLoading(message: 'common.loading'.tr())
-                      : state.uncertain
-                      ? Padding(
+                      : SingleChildScrollView(
                           padding: EdgeInsets.all(AppSpacing.pagePadding),
-                          child: MarketplaceFeedback(
-                            uncertain: true,
-                            errorMessage: state.errorMessage,
-                            onRetry: cubit.retryPending,
-                          ),
-                        )
-                      : AppEmptyState(
-                          title: 'common.error'.tr(),
-                          subtitle: state.errorMessage?.tr(),
-                          actionLabel: state.revoked
-                              ? null
-                              : 'common.retry'.tr(),
-                          onAction: state.revoked ? null : cubit.load,
+                          child: state.uncertain
+                              ? MarketplaceFeedback(
+                                  uncertain: true,
+                                  errorMessage: errorMessage,
+                                  onRetry: cubit.retryPending,
+                                )
+                              : AppEmptyState(
+                                  title: 'common.error'.tr(),
+                                  subtitle: errorMessage?.tr(),
+                                  actionLabel: state.revoked
+                                      ? null
+                                      : 'common.retry'.tr(),
+                                  onAction: state.revoked ? null : cubit.load,
+                                ),
                         )
                 : RefreshIndicator(
                     onRefresh: cubit.load,
@@ -102,7 +148,7 @@ class _JobDetailView extends StatelessWidget {
                               const MarketplaceDemoNotice(),
                             MarketplaceFeedback(
                               loading: state.loading,
-                              errorMessage: state.errorMessage,
+                              errorMessage: errorMessage,
                               uncertain: state.uncertain,
                               onRetry: state.busy
                                   ? null
@@ -138,9 +184,21 @@ class _JobDetailView extends StatelessWidget {
                                   ),
                                   SizedBox(height: AppSpacing.md),
                                   Text(
-                                    'marketplace.job_hint.${job.status.wireName}'
+                                    (customer &&
+                                                (job.status ==
+                                                        JobStatus.completed ||
+                                                    job.status ==
+                                                        JobStatus.cancelled)
+                                            ? 'bookings.hint.${job.status.wireName}'
+                                            : 'marketplace.job_hint.${job.status.wireName}')
                                         .tr(),
                                   ),
+                                  if (customer &&
+                                      job.status != JobStatus.completed &&
+                                      job.status != JobStatus.cancelled) ...[
+                                    SizedBox(height: AppSpacing.sm),
+                                    Text('bookings.appointment_note'.tr()),
+                                  ],
                                   for (final target in state.actions) ...[
                                     SizedBox(height: AppSpacing.md),
                                     AppButton(
@@ -148,7 +206,11 @@ class _JobDetailView extends StatelessWidget {
                                         'job-action-${target.wireName}',
                                       ),
                                       label:
-                                          'marketplace.job_action.${target.wireName}'
+                                          (customer &&
+                                                      target ==
+                                                          JobStatus.cancelled
+                                                  ? 'bookings.cancel'
+                                                  : 'marketplace.job_action.${target.wireName}')
                                               .tr(),
                                       variant: target == JobStatus.cancelled
                                           ? ButtonVariant.outline
@@ -165,6 +227,44 @@ class _JobDetailView extends StatelessWidget {
                               ),
                             ),
                             SizedBox(height: AppSpacing.md),
+                            if (customer) ...[
+                              AppButton(
+                                key: const ValueKey('job-open-request'),
+                                label: 'bookings.request'.tr(),
+                                variant: ButtonVariant.outline,
+                                prefixIcon: const Icon(
+                                  Icons.description_outlined,
+                                ),
+                                onPressed:
+                                    state.busy ||
+                                        state.uncertain ||
+                                        state.revoked
+                                    ? null
+                                    : () => _openContext(
+                                        context,
+                                        AppRouteNames.serviceRequestDetail,
+                                      ),
+                              ),
+                              SizedBox(height: AppSpacing.sm),
+                              AppButton(
+                                key: const ValueKey('job-open-offers'),
+                                label: 'bookings.offers'.tr(),
+                                variant: ButtonVariant.outline,
+                                prefixIcon: const Icon(
+                                  Icons.request_quote_outlined,
+                                ),
+                                onPressed:
+                                    state.busy ||
+                                        state.uncertain ||
+                                        state.revoked
+                                    ? null
+                                    : () => _openContext(
+                                        context,
+                                        AppRouteNames.requestQuotes,
+                                      ),
+                              ),
+                              SizedBox(height: AppSpacing.md),
+                            ],
                             AppCard(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -180,6 +280,21 @@ class _JobDetailView extends StatelessWidget {
                                     notes: job.notes,
                                   ),
                                   SizedBox(height: AppSpacing.md),
+                                  Text(
+                                    (customer
+                                            ? 'bookings.accepted_version'
+                                            : 'marketplace.accepted_revision')
+                                        .tr(
+                                          namedArgs: {
+                                            'revision': marketplaceNumber(
+                                              context,
+                                              job.quoteRevision,
+                                            ),
+                                          },
+                                        ),
+                                    style: context.textTheme.bodySmall,
+                                  ),
+                                  SizedBox(height: AppSpacing.sm),
                                   Text(
                                     'marketplace.frozen_terms'.tr(),
                                     style: context.textTheme.bodySmall,
@@ -198,7 +313,10 @@ class _JobDetailView extends StatelessWidget {
                                   ),
                                   SizedBox(height: AppSpacing.sm),
                                   Text(
-                                    'marketplace.job_privacy'.tr(),
+                                    (customer
+                                            ? 'bookings.privacy'
+                                            : 'marketplace.job_privacy')
+                                        .tr(),
                                     style: context.textTheme.bodySmall,
                                   ),
                                   SizedBox(height: AppSpacing.lg),
@@ -248,7 +366,10 @@ class _JobDetailView extends StatelessWidget {
                             ),
                             SizedBox(height: AppSpacing.sm),
                             Text(
-                              'marketplace.history_note'.tr(),
+                              (customer
+                                      ? 'bookings.history_note'
+                                      : 'marketplace.history_note')
+                                  .tr(),
                               style: context.textTheme.bodySmall,
                             ),
                             SizedBox(height: AppSpacing.md),

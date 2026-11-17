@@ -13,7 +13,7 @@ class CatalogRepository {
   FutureEither<List<ServiceCategory>> loadCategories() {
     return runTask(() async {
       final client = _client;
-      if (client == null) return _demoCategories;
+      if (client == null) return demoCategories;
 
       final rows = await client
           .from('service_categories')
@@ -28,7 +28,7 @@ class CatalogRepository {
     });
   }
 
-  static const _demoCategories = <ServiceCategory>[
+  static const demoCategories = <ServiceCategory>[
     ServiceCategory(
       id: 'demo-plumbing',
       slug: 'plumbing',

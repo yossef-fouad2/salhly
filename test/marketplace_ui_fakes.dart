@@ -48,16 +48,21 @@ ProviderQuote uiQuote({
   updatedAt: uiNow,
 );
 
-ServiceJob uiJob({JobStatus status = JobStatus.selected}) {
+ServiceJob uiJob({
+  String id = uiJobId,
+  int quoteRevision = 1,
+  int amountMinor = 12550,
+  JobStatus status = JobStatus.selected,
+}) {
   var job = ServiceJob(
-    id: uiJobId,
+    id: id,
     requestId: uiRequestId,
     quoteId: uiQuoteId,
-    quoteRevision: 1,
+    quoteRevision: quoteRevision,
     customerId: uiCustomerId,
     providerId: uiProviderId,
     providerName: 'Sample Marketplace Provider',
-    amountMinor: 12550,
+    amountMinor: amountMinor,
     currency: 'EGP',
     durationMinutes: 90,
     notes: 'Sample labour terms only.',
@@ -152,6 +157,7 @@ class MarketplaceUiRepository extends MarketplaceRepository {
   int quoteLoads = 0;
   int bookLoads = 0;
   int jobLoads = 0;
+  int jobsLoads = 0;
   int storedRetries = 0;
   MarketplaceCursor? lastCursor;
   final users = <String>[];
@@ -165,6 +171,8 @@ class MarketplaceUiRepository extends MarketplaceRepository {
   Completer<Either<Failure, ServiceJob>>? pendingAccept;
   Completer<Either<Failure, ServiceJob>>? pendingTransition;
   Completer<Either<Failure, ServiceJob>>? pendingJob;
+  Completer<Either<Failure, CustomerQuoteBook>>? pendingBook;
+  Completer<Either<Failure, MarketplacePage<ServiceJob>>>? pendingJobs;
   Completer<Either<Failure, MarketplacePage<MarketplaceListing>>>? pendingFeed;
 
   @override
@@ -260,7 +268,8 @@ class MarketplaceUiRepository extends MarketplaceRepository {
     users.add(userId);
     bookLoads++;
     lastCursor = before;
-    return readFailure != null ? left(readFailure!) : right(book);
+    return pendingBook?.future ??
+        (readFailure != null ? left(readFailure!) : right(book));
   }
 
   @override
@@ -350,10 +359,12 @@ class MarketplaceUiRepository extends MarketplaceRepository {
     int limit = 20,
   }) async {
     users.add(userId);
+    jobsLoads++;
     lastCursor = before;
-    return readFailure != null
-        ? left(readFailure!)
-        : right(jobsPage ?? MarketplacePage(items: [job], hasMore: false));
+    return pendingJobs?.future ??
+        (readFailure != null
+            ? left(readFailure!)
+            : right(jobsPage ?? MarketplacePage(items: [job], hasMore: false)));
   }
 
   @override

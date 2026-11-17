@@ -25,6 +25,9 @@ abstract final class AppRoutes {
   static const String requestQuotes = '/requests/:requestId/quotes';
   static const String requestMatches = '/requests/:requestId/matches';
   static const String providerMatchingSettings = '/provider/matching';
+  static const String customerAppliances = '/appliances';
+  static const String providerPricing = '/provider/pricing';
+  static const String inspectionDispatch = '/inspections';
   static const String jobs = '/jobs';
   static const String jobDetail = '/jobs/:jobId';
 }
@@ -50,6 +53,9 @@ abstract final class AppRouteNames {
   static const requestQuotes = 'requestQuotes';
   static const requestMatches = 'requestMatches';
   static const providerMatchingSettings = 'providerMatchingSettings';
+  static const customerAppliances = 'customerAppliances';
+  static const providerPricing = 'providerPricing';
+  static const inspectionDispatch = 'inspectionDispatch';
   static const jobs = 'jobs';
   static const jobDetail = 'jobDetail';
 }

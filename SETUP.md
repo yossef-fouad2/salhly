@@ -5,6 +5,15 @@ when you have a real project.
 
 ## 1. Dependencies
 
+Offer comparison requires the additive migration
+`202611160001_offer_provider_details.sql` after the existing migrations. Its
+batched RPC exposes only biography, declared service areas and current verification
+status for providers who quoted the current customer's request. It grants no table
+access and returns no phone, address, credential or storage paths. Historical
+participants who no longer have the customer role cannot use this projection.
+There is no avatar or review infrastructure: offers use initials and explicitly
+show reviews as unavailable, without invented ratings or review counts.
+
 ```bash
 flutter pub get
 ```
@@ -18,6 +27,26 @@ flutter pub run easy_localization:generate -S assets/translations -O lib/src/cor
 
 ## 2. Demo mode (default)
 
+### Optional request location lookup
+
+The request location button uses `geolocator` and the Android/iOS native
+`geocoding` service only after an explicit tap. It also uses real device location
+in demo mode, never sample coordinates. Native geocoding may need connectivity;
+manual city/address entry is always available. Web/desktop report unsupported.
+GPS and geocoding have bounded timeouts. There is no background tracking,
+automatic settings launch, coordinate storage, or external API key.
+
+Android already declares `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION`;
+no background or foreground-service permission is needed for this one-shot call.
+This checkout has no iOS project. When adding the iOS runner on macOS, set
+`NSLocationWhenInUseUsageDescription` in `Runner/Info.plist` to explain the
+user-requested city/address autofill, and set `BYPASS_PERMISSION_LOCATION_ALWAYS=1`
+for the `geolocator_apple` pod build configurations. Do not add an always-location
+permission or background location mode. Validate native permission dialogs on devices.
+
+After installing these plugins, fully stop and rebuild/relaunch the application;
+hot reload or hot restart does not register new native plugins.
+
 `.env` ships with:
 
 ```dotenv
@@ -26,7 +55,7 @@ SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=your-public-anon-key
 ```
 
-In demo mode these values are ignored, no network call is made, and the app is
+In demo mode these values are ignored, no Supabase call is made, and the app is
 clearly labelled as demo. Sample accounts:
 
 | Role | Email | Password |
@@ -34,20 +63,46 @@ clearly labelled as demo. Sample accounts:
 | Customer | `customer@salahly.demo` | `Salahly123!` |
 | Provider | `provider@salahly.demo` | `Salahly123!` |
 | Sample marketplace provider | `marketplace-provider@salahly.demo` | `Salahly123!` |
+| Sample washer provider 1 | `washer1@salahly.demo` | `Salahly123!` |
+| Sample washer provider 2 | `washer2@salahly.demo` | `Salahly123!` |
+| Sample AC provider 1 | `ac1@salahly.demo` | `Salahly123!` |
+| Sample AC provider 2 | `ac2@salahly.demo` | `Salahly123!` |
 
 Signup confirmation and password recovery use the code `123456` locally; no
 email is sent.
 
+The default demo customer starts with four appliances, eight requests, nine
+pending/historical quotes and three jobs. There are open, private, assigned and
+cancelled requests; jobs illustrate travel, awaiting customer confirmation and
+completed work. These labelled records are synthetic ordinary-marketplace fixtures,
+not evidence of real work, live dispatch, paid inspections or settled payments.
+They have no fake photo manifests, reviews or credential submissions.
+
+Only the standard `demo-customer` owns this inventory/history. New customer accounts
+start empty; ordinary providers remain pending/ineligible. The four sample appliance
+technicians share applicable Cairo quotes, jobs, rate cards and declared matching
+signals. Their prototype credentials are not real reviews of provider applications.
+
+Use a **hot restart**, not hot reload, after this code update. The populated
+`DemoMarketplaceStore.prototype()` is created once by demo app composition and
+shared with the feature repositories. It is not recreated on reads, sign-in,
+navigation or ordinary rebuilds. Restarting resets all demo changes to the sample
+dataset. Direct constructors retain their empty-transaction defaults and injected
+stores are left unchanged. Live mode never uses this prototype factory or writes
+sample data to Supabase.
+
 The separate marketplace provider is an explicitly synthetic eligibility fixture
 for **Plumbing** in **Cairo**. It does not approve a credential or change an M5
 submission: ordinary demo providers/new submissions remain ineligible/pending.
-To exercise M7, create a plumbing request as the customer, open its quotes screen,
-publish a new non-sensitive summary with city `Cairo`, then sign in as the sample
-marketplace provider and submit a quote. Switch back to the customer to accept,
-then use both accounts' **My jobs** screens to progress and confirm completion.
+To exercise M7, create a plumbing request as the customer, review its non-sensitive
+description and city `Cairo`, then choose **Post request**. In Offers, generate
+labelled sample offers explicitly, or sign in as the sample marketplace provider
+and submit a quote. The customer accepts through Offers, then uses **My bookings**;
+the provider uses **My jobs** to progress the service before customer confirmation.
 Do not restart between these steps: all demo requests, quotes, and jobs are
-in-memory only. No quotes, jobs, approvals, or notifications are generated to
-pretend another person has acted.
+in-memory only. The initial sample history is visibly synthetic; new actions still
+require their real role-specific interactions. Automatic provider responses,
+live alerts and inspection dispatch are not implemented by the seed data.
 
 For M8, open matching from an open plumbing request's quotes screen after
 publication. Three explicitly synthetic discovery profiles illustrate ranking:
@@ -87,10 +142,31 @@ private settings but cannot enable discovery without actual eligibility.
    as `postgres`. It adds opt-in discovery settings and versioned matching rules,
    with owner-scoped and request-owner-scoped RPCs. Provider/request/photo and
    marketplace table policies remain private; matching does not publish old data.
-   Run all five migrations in order. For a replay, use a maintenance/test window
-   and reapply the whole sequence through M8; never leave a database running
-   only an older migration's replacement functions. Existing rows are retained.
-7. Verify database authorization by running
+7. Run the entire
+   [`supabase/migrations/202611130001_maintenance_foundation.sql`](supabase/migrations/202611130001_maintenance_foundation.sql)
+   as `postgres`. It adds RPC-only owner appliances, provider rate cards, immutable
+   published versions and operation receipts. It seeds taxonomy, not real rates,
+   customer appliances, approved accounts, or manufacturer advice.
+8. Run the entire
+   [`supabase/migrations/202611140001_inspection_dispatch.sql`](supabase/migrations/202611140001_inspection_dispatch.sql)
+   as `postgres`. It adds transactional inspection dispatch and shared capacity
+   guards to the ordinary job writers. It does not seed real presence, fees or visits.
+9. Run the entire
+   [`supabase/migrations/202611150001_customer_appliance_requests.sql`](supabase/migrations/202611150001_customer_appliance_requests.sql)
+   as `postgres`. It adds a nullable, owner-checked private appliance reference to
+   service requests and an appliance-history index. Existing requests remain
+   unlinked; public listings and provider/job projections do not disclose appliance
+   metadata. Both the existing submit RPC and the explicit appliance overload stay
+   supported. Apply this migration before using appliance-linked service requests.
+10. Run the entire
+    [`supabase/migrations/202611160001_offer_provider_details.sql`](supabase/migrations/202611160001_offer_provider_details.sql)
+    as `postgres`. It adds the request-owner-scoped professional projection described
+    above. Its authorization checks are included in `quotes_and_jobs_rls.sql`.
+    Run all nine migrations in order. For a replay, use a maintenance/test window
+    and reapply the whole sequence through offer provider details. Partial older replay
+   fails closed rather than silently restoring unguarded ordinary job acquisition.
+   Existing jobs, including legacy physical overlaps, remain unchanged.
+11. Verify database authorization by running
     [`supabase/tests/foundation_rls.sql`](supabase/tests/foundation_rls.sql).
    Also run
    [`supabase/tests/provider_onboarding_rls.sql`](supabase/tests/provider_onboarding_rls.sql).
@@ -98,13 +174,19 @@ private settings but cannot enable discovery without actual eligibility.
    [`supabase/tests/service_requests_rls.sql`](supabase/tests/service_requests_rls.sql).
    Then run
    [`supabase/tests/quotes_and_jobs_rls.sql`](supabase/tests/quotes_and_jobs_rls.sql).
-   Finally run
+   Then run
    [`supabase/tests/smart_matching_rls.sql`](supabase/tests/smart_matching_rls.sql).
-   All five suites roll back their fixtures. Storage SQL fixtures do not upload real
+   Then run
+    [`supabase/tests/maintenance_foundation_rls.sql`](supabase/tests/maintenance_foundation_rls.sql).
+   Then run
+     [`supabase/tests/inspection_dispatch_rls.sql`](supabase/tests/inspection_dispatch_rls.sql).
+   Finally run
+     [`supabase/tests/customer_appliance_requests_rls.sql`](supabase/tests/customer_appliance_requests_rls.sql).
+   All eight suites roll back their fixtures. Storage SQL fixtures do not upload real
    files or prove the hosted Storage API's behavior.
-8. In **Project Settings > API**, copy the project URL and the public
+12. In **Project Settings > API**, copy the project URL and the public
     publishable/anon key.
-9. Put them in `.env` and switch the mode:
+13. Put them in `.env` and switch the mode:
 
    ```dotenv
    APP_MODE=live
@@ -112,7 +194,7 @@ private settings but cannot enable discovery without actual eligibility.
    SUPABASE_ANON_KEY=YOUR-PUBLIC-KEY
    ```
 
-10. In **Authentication > Email Templates**, make the confirmation and recovery
+14. In **Authentication > Email Templates**, make the confirmation and recovery
    templates include the numeric `{{ .Token }}` so the in-app email-code screens
    work. The app verifies email codes, not deep links.
 
@@ -130,6 +212,10 @@ up to 10 area labels, and one start/end range per weekday. Hours are local
 wall-clock availability for each area, not time-zone-converted appointment
 slots. A complete submission requires a 20-1,000 character introduction and
 at least one service, area, and available day.
+
+**Skip certificate** saves complete professional details without uploading evidence
+or requesting verification. It preserves the canonical review status and never
+grants verified-only marketplace, discovery, rate-publication or dispatch eligibility.
 
 The gallery picker accepts one JPEG/PNG image up to 5 MiB and asks for explicit
 consent before upload/submission. It uses the existing system image picker,
@@ -192,9 +278,9 @@ browse only separately published listings, never the customer-only request API.
 
 The form keeps its draft in memory and performs no backend writes on typing,
 step changes, gallery selection, or preview. It requires an active service,
-a 5-120 character summary, a 10-2,000 character description, a 2-100 character
-city/district, and 5-500 character address details. Location is entered manually:
-no maps, geocoding, GPS calls, or new native permissions are introduced. A preferred
+a 5-120 character summary, a 10-1,000 character public description, a 2-100 character
+city/district, and 5-500 character private address. Location can be entered manually
+or filled using the optional one-shot lookup described above. A preferred
 date/time is optional, must be in the next 180 days, is stored as a UTC instant,
 and is displayed in the device's local time. It is not a confirmed appointment.
 
@@ -214,7 +300,13 @@ M6 cancellation is idempotent `open` to `cancelled`, while M7 acceptance changes
 retains history/photos and does not claim to delete personal data.
 
 Submission uses stable request and photo IDs, sequential uploads, and one
-transactional publish RPC. After a lost response, the client reconciles the exact
+transactional private-save RPC, followed by separate consented listing publication.
+The single **Post request** action reviews both disclosures; it does not make the
+two writes atomic. A saved request remains frozen if listing publication fails,
+and retry reuses its original description/city without another private save.
+During the app session, Offers can recover this staged publication after leaving
+the form. Older private requests still use separate public fields in Offers.
+After a lost response, the client reconciles the exact
 request and attachment manifest before claiming success. An absent read alone
 does not prove an in-flight publication will not commit: uncertain outcomes keep
 the original draft frozen for retry. Users leaving that state are directed to
@@ -236,9 +328,10 @@ are memory/race safeguards, not measured device frame-rate guarantees.
 
 ### Quotes and jobs
 
-M7 does not silently publish old requests. The customer must enter a separate
-10-1,000 character public summary and 2-100 character city label and explicitly
-consent on the quotes screen. Do not include names, contact details, addresses,
+M7 does not silently publish old requests. New requests publish the reviewed
+description/city after explicit consent in the request form. Older private requests
+require a separate 10-1,000 character public summary and 2-100 character city label
+with explicit consent in Offers. Do not include names, contact details, addresses,
 or other sensitive text in those fields. Listings cannot be edited after
 publication; cancelling an open request removes it from the eligible feed.
 
@@ -305,7 +398,10 @@ current provider role, latest trusted verification, the active request-category
 skill, matching published-city/service-area label, and separate discovery opt-in
 with consent. Hours and ranking scores never bypass those hard filters.
 Label matching trims surrounding whitespace and ignores case, but does not
-translate `Cairo` into Arabic, geocode districts, or establish geographic coverage.
+translate arbitrary city names, geocode districts, or establish geographic coverage.
+Demo providers explicitly declare both `Cairo` and `القاهرة` as service labels.
+The optional request autofill normalizes Cairo placemark aliases to `Cairo`;
+it does not turn live marketplace label matching into geographic coverage.
 
 Providers open matching settings from Profile. Settings are separate from M5
 credential submission: opting in publishes a consented name snapshot and allowed
@@ -395,6 +491,129 @@ survive migration reruns; RPC-only table/column ACLs and strict schema/policy
 integrity checks reject unsafe drift. Review real-world fairness, consent,
 location/log retention, accuracy, abuse controls, and query plans before release.
 
+### Maintenance foundation (enhancement Phase 1)
+
+Customers use **Manage my appliances** on Home for their own washing machines and ACs.
+Optional model, installation and last-service information remain empty until
+entered. Dates are date-only values, bounded against the current UTC calendar
+date; archiving hides the item from the active list but retains its record.
+There is no invented service history, health score or maintenance schedule.
+
+Providers use **Manage my rate cards** on Home. An appliance-type/service-area card is
+an explicit offering, separate from broad category membership. Drafts require
+a current relevant skill and area; publishing also rechecks the current provider
+role, active category and latest trusted verification. Rates are self-declared,
+not certified by credential review or by M8 discovery consent. Editing a draft
+does not rewrite or withdraw its prior published version. Explicit publication
+creates a new immutable 30-day snapshot, and withdrawal retains version history.
+
+Inspection fees and repair ranges use integer EGP minor units. Blank repair ranges
+mean unavailable, not free. The inspection fee is separate from repair; no rate
+publication, saved appliance or demo action charges a customer or books a visit.
+Live dispatch, estimates, prevention schedules and payment handling are not part
+of this first implementation phase.
+
+The new eight RPCs are `get_maintenance_catalog`, `get_customer_appliances`,
+`save_customer_appliance`, `archive_customer_appliance`,
+`get_provider_rate_profile`, `save_provider_rate_card`,
+`publish_provider_rate_card` and `withdraw_provider_rate_card`. Raw tables have
+closed grants and restrictive policies. Writes use owner-bound operation IDs,
+expected revisions and retained original receipts. A lost or invalid response
+locks editing until an explicit retry resolves that original operation; a list
+reload alone is not evidence of success. Client retry intent is session-local,
+so inspect current owned records before a new action after an app restart.
+
+Demo sign-in includes four usable, labelled appliance-provider fixtures:
+`washer1@salahly.demo`, `washer2@salahly.demo`, `ac1@salahly.demo`, and
+`ac2@salahly.demo`, all with `Salahly123!`. They share the marketplace store and
+carry synthetic editable rates, not market data. Their eligibility is explicitly
+seeded test data; submitting ordinary demo credentials still leaves them pending.
+No sample rate or sample rule is written into the live database.
+
+### Transactional inspection dispatch (enhancement Phase 2)
+
+The shared `/inspections` route exposes customer search/fee approval and provider
+availability/incoming offers. It also retains immutable-participant history after
+a profile-role change. New work still requires current role and eligibility.
+This phase supports confirmed or cancelled visits only. It does not implement
+travel tracking, inspection start/completion, findings, repair continuation,
+payment processing, AI estimates, preventive scheduling or inspection-photo upload.
+
+Customers select an owned active washer/AC, write a short public description and
+separate private problem/address details, and explicitly consent to a current
+manually entered point and scoped disclosure. Submitted input is frozen. Providers
+report a consented manual point while visible and available; these reports expire
+after 60 seconds and never renew automatically. Neither side uses device GPS or
+the old public two-decimal discovery origin. Distances are approximate straight-line
+distances, not routes, arrival guarantees or ratings.
+
+The supported Phase 2 policy is fixed and versioned: three offers per 30-second
+wave, at most three waves, a 90-second provisional fee-approval lease and a
+60-second presence freshness limit. Numeric overrides are rejected in this phase;
+only enable/disable revisions are supported by the trusted setter. A visible
+customer screen advances pending waves at their server deadlines; manual refresh
+reconciles state after reopening. No background location publishing occurs.
+
+The first eligible provider response claims capacity provisionally. Only explicit
+approval of that exact immutable fee/terms snapshot creates a confirmed visit.
+Fee refusal, expiry, withdrawal or changed eligibility releases the exact lease;
+another search requires explicit action after refusal/lease invalidation.
+No-match starts no replacement booking. Cancellation before inspection starts is
+free and never silently reassigns the customer. No inspection fee is marked due
+or paid in this phase; repair still needs a separate approval in a later phase.
+
+The eight actor-scoped RPCs are `get_inspection_dispatch_state`,
+`set_inspection_availability`, `submit_inspection_request`,
+`advance_inspection_dispatch`, `respond_inspection_offer`,
+`approve_inspection_fee`, `decline_inspection_fee` and `cancel_inspection_request`.
+Raw tables and internal command helpers are not client APIs. Do not directly
+insert/update ordinary jobs, offers or capacity claims, even from trusted scripts:
+their command guards require ordered participant locks and validated bindings.
+Provider capacity is shared with ordinary `selected`, `on_the_way` and
+`in_progress` jobs; `awaiting_confirmation` is physically free. Legacy overlaps
+may progress, but block new acquisition until all physical work is released.
+Late confirmations cannot free another source's newer claim.
+
+Candidates receive only the sanitized summary, appliance type, city, approximate
+distance and fee snapshot. Raw request coordinates are owner-only. The selected
+provider sees private description/address only after fee approval, and loses that
+projection after cancellation. Provider presence is latest-only; receipts retain
+payload hashes and canonical effects, not historical provider points. The client
+retains the original unresolved intent and pauses new actions until retry resolves
+it. Retry intent is session-local; after a restart, refresh owned canonical state
+before taking any new action. No live failure falls back to a fabricated demo result.
+
+The installed runtime gate defaults to enabled after migration validation. As
+`postgres`, inspect or pause new dispatch acquisition without editing raw rows:
+
+```sql
+select salahly_private.validate_inspection_integrity();
+select salahly_private.assert_inspection_runtime(false);
+select salahly_private.configure_inspection_dispatch(
+  (select config_revision from public.inspection_dispatch_settings), false
+);
+```
+
+Use the same setter with the current revision and `true` to re-enable after review.
+Disabling blocks new online publication, search, reservation and fee approval,
+but preserves read/reconcile, decline/cancel, original successful retries and
+capacity-guarded ordinary jobs. Existing requests retain their frozen policy revision.
+Do not deploy or enable genuine traffic without the dedicated hosted checks below.
+
+In the local demo, use Cairo for the service city, review the filled form and both
+consent statements, then choose **Search with a sample response**. Its explicit
+confirmation activates eligible samples, submits that draft and attempts one
+provisional response immediately; it never approves a fee or books a visit. The
+current request is surfaced above the explanatory text. If a submission commits
+but simulation fails, its details remain frozen and recovery never resubmits it.
+Retrying an interrupted sample activation preserves the still-unsent draft.
+
+The separate manual activation/search/response controls remain available. They
+use the same fresh-presence and offer deadlines, with no automatic heartbeat,
+resurrection of a no-match request or widened lease. Busy seeded technicians stay
+excluded; no fixture job history is erased. All shortcuts are absent from live
+mode, and ordinary live dispatch behavior is unchanged. Sample state resets on restart.
+
 ## 4. Native app name and package (manual)
 
 `android/` and `ios/` are protected from tooling. To fully rebrand the launcher:
@@ -437,9 +656,17 @@ cluster. It accepts no remote DSN and never connects to an existing project. It
 runs fresh migrations, rollback suites, populated ordered migration replay, and
 optional independent-connection races. Every suite must emit its final PASS
 notice and end in ROLLBACK; row digests also verify rollback/replay preservation.
-The default run includes M8 and all five suites; `--through m7` or `--through m6`
-explicitly selects an earlier prefix. `--concurrency` retains the independently
-blocked M7 acceptance/lifecycle checks alongside the selected M8 suites.
+The default run includes all nine migrations through offer provider details and
+all eight suites (`--through m11`). `--through m10` retains
+inspection dispatch. `--through m9`, `--through m8`, `--through m7` and
+`--through m6` retain the earlier prefixes. This selector is not the deferred
+ratings/reviews roadmap milestone. `--concurrency` runs the original ten M7
+acceptance/lifecycle races, eight maintenance save/publication races and the
+inspection dispatch/capacity/lock-order schedules.
+Replay checks retain active/archived appliances, immutable versions, withdrawn
+cards, populated inspection records and original operation results, and reject
+hostile schema/policy drift. The runner first installs dispatch over genuine
+pre-existing overlapping jobs and verifies that their rows are preserved.
 
 Test-only Node dependencies are installed outside the application. The runner
 requires an existing `<OS temp>/kilo` parent directory. Example in PowerShell:
@@ -462,7 +689,7 @@ Run these checks against a dedicated Supabase test project configured in
 section 3, using synthetic customer/provider accounts. Demo and fake-transport
 tests do not verify hosted Auth, email delivery, or HTTP authorization.
 
-1. Run all five migrations in order and all five rollback-only RLS suites. Confirm
+1. Run all nine migrations in order and all eight rollback-only RLS suites. Confirm
    their final `PASS: all Salahly ...` notices, not just generic successful-query
    results. Repeat against the actual Storage schema before using real files.
 2. Sign up both roles with email confirmation enabled. Protected tabs must stay
@@ -541,7 +768,28 @@ tests do not verify hosted Auth, email delivery, or HTTP authorization.
     settings responses followed by exact retry/opt-out after eligibility loss.
     Test account switches/recovery/relogin and phone RTL/large-text/keyboards.
     Verify logging/retention policy and public-origin consent before using real
-    data; these local rules do not establish real-world fairness or accuracy.
+     data; these local rules do not establish real-world fairness or accuracy.
+19. Exercise appliance ownership, add/edit/archive, date boundaries and foreign
+    RPC access through actual PostgREST. Test provider draft/publication/withdrawal
+    after role, credential, skill and area changes. Pending providers must never
+    self-publish; changing a draft must not change the retained published version.
+20. Drop maintenance write replies, navigate away, retry the original operation
+    and switch/recover accounts. Check actual authenticated HTTP concurrency for
+    first saves, publication versus edits, and duplicate publication. Verify no
+    raw tables, previous account state, synthetic rates or arbitrary server error
+    details are exposed. Complete these checks before using genuine user data.
+21. Exercise inspection dispatch through actual authenticated PostgREST sessions:
+    concurrent responses, ordinary job versus inspection acquisition, fee approval
+    versus cancellation/expiry/rate withdrawal, crossed participant roles, lost
+    responses and exact replay. Verify only one compatible commitment is acquired
+    and old completion cannot release a newer claim. Run the full ordered replay
+    and fail-closed obsolete-writer checks against a disposable hosted test project.
+22. Inspect incoming/confirmed/cancelled projections with different customer and
+    provider accounts. Prove no pre-approval address/private evidence, no raw other
+    participant point, and no residual private visit projection after cancellation.
+    Exercise manual-point consent/freshness, foreground-only wave advancement,
+    disabled dispatch, role changes, sign-out/recovery, RTL/large text, and genuine
+    HTTP loss/reconnect. Approve retention and privacy operations before real data.
 
 The SQL-only checks exercise migration, grants, triggers, RLS, and local database
 races under simulated identity claims. They do not replace live integration checks.

@@ -10,7 +10,12 @@ import '../../data/repositories/provider_repository.dart';
 import '../../data/repositories/service_request_repository.dart';
 import '../../data/repositories/marketplace_repository.dart';
 import '../../data/repositories/matching_repository.dart';
+import '../../data/repositories/maintenance_repository.dart';
+import '../../data/repositories/inspection_dispatch_repository.dart';
+import '../../data/repositories/demo_maintenance_store.dart';
+import '../../data/repositories/demo_marketplace_store.dart';
 import '../../services/request_photo_picker.dart';
+import '../../services/request_location_service.dart';
 import '../../services/verification_document_picker.dart';
 import '../../ui/auth/bloc/session_bloc.dart';
 
@@ -22,8 +27,11 @@ class StateWrapper extends StatelessWidget {
   final VerificationDocumentPicker? verificationDocumentPicker;
   final ServiceRequestRepository? serviceRequestRepository;
   final RequestPhotoPicker? requestPhotoPicker;
+  final RequestLocationService? requestLocationService;
   final MarketplaceRepository? marketplaceRepository;
   final MatchingRepository? matchingRepository;
+  final MaintenanceRepository? maintenanceRepository;
+  final InspectionDispatchRepository? inspectionDispatchRepository;
 
   const StateWrapper({
     super.key,
@@ -33,8 +41,11 @@ class StateWrapper extends StatelessWidget {
     this.verificationDocumentPicker,
     this.serviceRequestRepository,
     this.requestPhotoPicker,
+    this.requestLocationService,
     this.marketplaceRepository,
     this.matchingRepository,
+    this.maintenanceRepository,
+    this.inspectionDispatchRepository,
   });
 
   @override
@@ -77,11 +88,40 @@ class StateWrapper extends StatelessWidget {
           create: (_) =>
               verificationDocumentPicker ?? VerificationDocumentPicker.instance,
         ),
+        // Both inventory and service requests use the same local demo records.
+        // This lazy provider is never read by the live Supabase composition.
+        RepositoryProvider<DemoMarketplaceStore>(
+          create: (_) =>
+              serviceRequestRepository?.demoStore ??
+              DemoMarketplaceStore.prototype(),
+        ),
+        RepositoryProvider<MaintenanceRepository>(
+          create: (context) =>
+              maintenanceRepository ??
+              MaintenanceRepository(
+                context.read<AuthRepository>().isDemo
+                    ? null
+                    : AppConfig.supabase,
+                auth: context.read<AuthRepository>(),
+                providerRepository: context.read<ProviderRepository>(),
+                catalogRepository: context.read<CatalogRepository>(),
+                demoStore: context.read<AuthRepository>().isDemo
+                    ? DemoMaintenanceStore(
+                        marketplace: context.read<DemoMarketplaceStore>(),
+                      )
+                    : null,
+              ),
+          dispose: (repository) => unawaited(repository.dispose()),
+        ),
         RepositoryProvider<ServiceRequestRepository>(
           create: (context) =>
               serviceRequestRepository ??
               ServiceRequestRepository(
                 authRepository: context.read<AuthRepository>(),
+                maintenanceRepository: context.read<MaintenanceRepository>(),
+                demoStore: context.read<AuthRepository>().isDemo
+                    ? context.read<DemoMarketplaceStore>()
+                    : null,
                 client: context.read<AuthRepository>().isDemo
                     ? null
                     : AppConfig.supabase!,
@@ -89,6 +129,10 @@ class StateWrapper extends StatelessWidget {
         ),
         RepositoryProvider<RequestPhotoPicker>(
           create: (_) => requestPhotoPicker ?? RequestPhotoPicker.instance,
+        ),
+        RepositoryProvider<RequestLocationService>(
+          create: (_) =>
+              requestLocationService ?? RequestLocationService.instance,
         ),
         RepositoryProvider<MarketplaceRepository>(
           create: (context) =>
@@ -113,6 +157,24 @@ class StateWrapper extends StatelessWidget {
                     ? null
                     : AppConfig.supabase!,
               ),
+        ),
+        RepositoryProvider<InspectionDispatchRepository>(
+          create: (context) =>
+              inspectionDispatchRepository ??
+              InspectionDispatchRepository(
+                authRepository: context.read<AuthRepository>(),
+                marketplaceStore: context
+                    .read<ServiceRequestRepository>()
+                    .demoStore,
+                maintenanceStore: context
+                    .read<MaintenanceRepository>()
+                    .demoStore,
+                catalogRepository: context.read<CatalogRepository>(),
+                client: context.read<AuthRepository>().isDemo
+                    ? null
+                    : AppConfig.supabase!,
+              ),
+          dispose: (repository) => unawaited(repository.dispose()),
         ),
       ],
       child: BlocProvider<SessionBloc>(

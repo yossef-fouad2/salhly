@@ -143,6 +143,15 @@ export async function runConcurrency({ connect, lockEvents, observer }) {
   }
 
   async function fixture() {
+    // Each schedule has already asserted its winning initial state. End those
+    // synthetic commitments through the participant API before the next scenario,
+    // rather than silently give one worker many simultaneous selected jobs.
+    const { rows: previousJobs } = await observer.query(`select id,provider_id,status from public.service_jobs
+      where provider_id = any($1::uuid[]) and status in ('selected','on_the_way','in_progress')`, [providers]);
+    for (const job of previousJobs) {
+      await asActor(observer, job.provider_id, (client) => rpc(client, transitionSql,
+        [job.id, job.status, job.status === 'in_progress' ? 'awaiting_confirmation' : 'cancelled']));
+    }
     const request = randomUUID();
     await asActor(observer, customer, async (client) => {
       await rpc(client, `select public.submit_service_request(

@@ -273,8 +273,16 @@ class MatchingRepository {
     _Check check,
   ) async {
     check();
-    final data = await _client!
+    final client = _client!;
+    // Resolve refreshes before pinning the bearer to this request only.
+    final session = await client.auth.getSession().timeout(_timeout);
+    check();
+    if (session == null) {
+      throw const ServerFailure('matching.errors.access');
+    }
+    final data = await client
         .rpc<Object?>(name, params: params)
+        .setHeader('Authorization', 'Bearer ${session.accessToken}')
         .timeout(_timeout);
     check();
     if (data is! Map<String, dynamic>) {

@@ -30,6 +30,15 @@ class ProviderVerificationStep extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (state.profile!.canSubmit) ...[
+              Text('provider.certificate_optional'.tr()),
+              SizedBox(height: AppSpacing.sm),
+              Text(
+                'provider.skip_note'.tr(),
+                style: context.textTheme.bodySmall,
+              ),
+              SizedBox(height: AppSpacing.md),
+            ],
             AppCard(
               title: 'provider.status.$status'.tr(),
               leading: Icon(

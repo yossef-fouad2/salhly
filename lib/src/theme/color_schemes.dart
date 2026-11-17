@@ -100,6 +100,7 @@ class AppPalettes {
   AppPalettes._();
 
   static const ink = Color(0xFF0B132B);
+  static const onInk = Color(0xFFF5F7FC);
   static const amber = Color(0xFFFEA619);
 
   static const light = AppColorsExtension(

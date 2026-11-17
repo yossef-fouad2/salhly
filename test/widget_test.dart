@@ -14,6 +14,11 @@ import 'package:salahly/src/shared/wrappers/state_wrapper.dart';
 import 'package:salahly/src/ui/auth/reset_password_screen.dart';
 import 'package:salahly/src/ui/auth/signup_screen.dart';
 import 'package:salahly/src/ui/auth/verify_email_screen.dart';
+import 'package:salahly/src/ui/appliances/customer_appliances_page.dart';
+import 'package:salahly/src/ui/dispatch/inspection_dispatch_page.dart';
+import 'package:salahly/src/ui/marketplace/jobs_page.dart';
+import 'package:salahly/src/ui/requests/service_request_form_page.dart';
+import 'package:salahly/src/ui/requests/service_request_history_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestTranslations extends AssetLoader {
@@ -78,6 +83,7 @@ Future<void> _dismissSnackBars(WidgetTester tester) async {
 Future<void> _tap(WidgetTester tester, String label) async {
   final finder = find.text(label).last;
   await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
@@ -86,6 +92,18 @@ Future<void> _tab(WidgetTester tester, String label) async {
   await tester.tap(
     find.descendant(of: find.byType(NavigationBar), matching: find.text(label)),
   );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tapKey(WidgetTester tester, String key) async {
+  final finder = find.byKey(ValueKey(key));
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  for (var frame = 0; frame < 12; frame++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  }
   await tester.pumpAndSettle();
 }
 
@@ -134,7 +152,7 @@ void main() {
         find.descendant(
           of: find.byType(BottomSheet),
           matching: find.textContaining(
-            'separately publish a new summary and city',
+            'Describe your problem once and review the description, city, and category before posting',
           ),
         ),
         findsOneWidget,
@@ -143,7 +161,7 @@ void main() {
         find.descendant(
           of: find.byType(BottomSheet),
           matching: find.textContaining(
-            'A preferred time is not an appointment.',
+            'Your preferred time is not a confirmed appointment.',
           ),
         ),
         findsOneWidget,
@@ -189,6 +207,76 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'customer home separates requests, bookings and home management',
+    (tester) async {
+      await _pumpApp(tester);
+      await _tap(tester, 'Try as customer');
+      expect(find.text('What do you need help with?'), findsOneWidget);
+      expect(
+        find.text('Find trusted professionals to take care of your home.'),
+        findsOneWidget,
+      );
+      expect(find.text('Request a service'), findsOneWidget);
+      expect(find.text('My jobs'), findsNothing);
+      final bookings = tester.getRect(
+        find.byKey(const ValueKey('home-bookings')),
+      );
+      final requests = tester.getRect(
+        find.byKey(const ValueKey('home-requests')),
+      );
+      final appliances = tester.getRect(
+        find.byKey(const ValueKey('home-appliances')),
+      );
+      final inspections = tester.getRect(
+        find.byKey(const ValueKey('open-inspection-dispatch')),
+      );
+      expect(bookings.top, requests.top);
+      expect(appliances.top, inspections.top);
+      expect(bookings.right, lessThan(requests.left));
+      expect(bookings.bottom, lessThan(appliances.top));
+
+      final rootNavigator = Navigator.of(
+        tester.element(find.byType(NavigationBar)),
+        rootNavigator: true,
+      );
+      for (final destination in [
+        ('home-bookings', JobsPage),
+        ('home-requests', ServiceRequestHistoryPage),
+        ('home-appliances', CustomerAppliancesPage),
+        ('open-inspection-dispatch', InspectionDispatchPage),
+      ]) {
+        await _tapKey(tester, destination.$1);
+        expect(find.byType(destination.$2), findsOneWidget);
+        expect(find.byType(NavigationBar), findsNothing);
+        rootNavigator.pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(NavigationBar), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await _tapKey(tester, 'home-request-service');
+      expect(find.byType(ServiceRequestFormPage), findsOneWidget);
+      final form = tester.widget<ServiceRequestFormPage>(
+        find.byType(ServiceRequestFormPage),
+      );
+      expect(form.initialCategoryId, isNull);
+      expect(form.initialApplianceId, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('provider home retains professional jobs and setup actions', (
+    tester,
+  ) async {
+    await _pumpApp(tester);
+    await _tap(tester, 'Try as provider');
+    expect(find.text('My jobs'), findsOneWidget);
+    expect(find.text('My bookings'), findsNothing);
+    expect(find.byKey(const ValueKey('home-provider-setup')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-appliances')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'signup remains outside the shell until its email code is confirmed',
@@ -299,7 +387,7 @@ void main() {
       await _pumpApp(tester);
       await _tap(tester, 'Try as customer');
       expect(find.text('Salhly'), findsOneWidget);
-      await _tap(tester, 'Browse services');
+      await _tapKey(tester, 'home-explore-services');
       final search = _field('Search services');
       expect(tester.getRect(search).top, greaterThan(0));
       expect(
@@ -350,7 +438,7 @@ void main() {
       final arabic = locale.languageCode == 'ar';
       await _tap(tester, arabic ? 'التجربة كعميل' : 'Try as customer');
       expect(tester.takeException(), isNull);
-      await _tap(tester, arabic ? 'تصفح الخدمات' : 'Browse services');
+      await _tapKey(tester, 'home-explore-services');
       expect(tester.takeException(), isNull);
       await _tab(tester, arabic ? 'الإشعارات' : 'Notifications');
       expect(tester.takeException(), isNull);

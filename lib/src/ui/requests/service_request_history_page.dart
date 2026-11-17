@@ -9,21 +9,28 @@ import 'service_request_history_cubit.dart';
 import 'service_request_location_step.dart';
 
 class ServiceRequestHistoryPage extends StatelessWidget {
-  const ServiceRequestHistoryPage({super.key, required this.userId});
+  const ServiceRequestHistoryPage({
+    super.key,
+    required this.userId,
+    this.applianceId,
+  });
   final String userId;
+  final String? applianceId;
   @override
   Widget build(BuildContext context) => BlocProvider(
     create: (context) => ServiceRequestHistoryCubit(
       userId: userId,
+      applianceId: applianceId,
       repository: context.read<ServiceRequestRepository>(),
     )..refresh(),
-    child: _HistoryView(userId: userId),
+    child: _HistoryView(userId: userId, applianceId: applianceId),
   );
 }
 
 class _HistoryView extends StatefulWidget {
-  const _HistoryView({required this.userId});
+  const _HistoryView({required this.userId, this.applianceId});
   final String userId;
+  final String? applianceId;
   @override
   State<_HistoryView> createState() => _HistoryViewState();
 }
@@ -50,7 +57,12 @@ class _HistoryViewState extends State<_HistoryView> {
     _wasCurrent = current;
   }
 
-  void _newRequest() => context.pushNamed(AppRouteNames.createServiceRequest);
+  void _newRequest() => context.pushNamed(
+    AppRouteNames.createServiceRequest,
+    queryParameters: {
+      if (widget.applianceId != null) 'applianceId': widget.applianceId!,
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +98,9 @@ class _HistoryViewState extends State<_HistoryView> {
                   builder: (context, state) => RefreshIndicator(
                     onRefresh: cubit.refresh,
                     child: ListView.builder(
-                      key: PageStorageKey('request-history-${widget.userId}'),
+                      key: PageStorageKey(
+                        'request-history-${widget.userId}-${widget.applianceId}',
+                      ),
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: EdgeInsets.all(AppSpacing.pagePadding),
                       itemCount: state.items.length + 2,
@@ -102,11 +116,42 @@ class _HistoryViewState extends State<_HistoryView> {
                                 SizedBox(height: AppSpacing.md),
                               ],
                               Text(
-                                'requests.history_intro'.tr(),
+                                (widget.applianceId == null
+                                        ? 'requests.history_intro'
+                                        : 'requests.appliance_history')
+                                    .tr(),
                                 style: context.textTheme.bodyLarge?.copyWith(
                                   color: context.colors.onSurfaceVariant,
                                 ),
                               ),
+                              if (widget.applianceId != null)
+                                Wrap(
+                                  spacing: AppSpacing.sm,
+                                  children: [
+                                    TextButton(
+                                      onPressed: () => context.pushNamed(
+                                        AppRouteNames.customerAppliances,
+                                        queryParameters: {
+                                          'applianceId': widget.applianceId!,
+                                        },
+                                      ),
+                                      child: Text(
+                                        'requests.appliance_view'.tr(),
+                                      ),
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: () => context.replaceNamed(
+                                        AppRouteNames.serviceRequests,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.filter_alt_off_outlined,
+                                      ),
+                                      label: Text(
+                                        'requests.history_title'.tr(),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               SizedBox(height: AppSpacing.lg),
                               if (state.loading)
                                 LinearProgressIndicator(
