@@ -1,0 +1,135 @@
+[
+  {
+    "id": "SG-F01",
+    "status": "fixed",
+    "severity": "high",
+    "title": "Security evidence tables initially allowed no safe read path for administrators",
+    "detail": "Added explicit administrator-only RLS SELECT policies backed by a SECURITY DEFINER role check and revoked all client write grants."
+  },
+  {
+    "id": "SG-F02",
+    "status": "fixed",
+    "severity": "high",
+    "title": "Direct client writes could have forged alerts, rules or incident history",
+    "detail": "All table writes are revoked from anon/authenticated/service_role. Alert and rule changes are performed by validated RPCs that write incident history."
+  },
+  {
+    "id": "SG-F03",
+    "status": "fixed",
+    "severity": "high",
+    "title": "Security metadata could carry credentials or personal identifiers",
+    "detail": "The database sanitizer strips forbidden keys and credential-like values, the edge ingest rejects them, and client telemetry is rate-limited and tagged unverified."
+  },
+  {
+    "id": "SG-F04",
+    "status": "fixed",
+    "severity": "medium",
+    "title": "Detection could create duplicate alerts during repeated cycles",
+    "detail": "Added a unique (rule_id, dedupe_key, window_start) constraint plus ON CONFLICT DO NOTHING and an advisory lock around evaluation."
+  },
+  {
+    "id": "SG-F05",
+    "status": "fixed",
+    "severity": "medium",
+    "title": "Existing get_service_request BOLA denials were invisible to monitoring",
+    "detail": "The RPC now records a verified UNAUTHORIZED_RESOURCE_ACCESS event for an existing resource owned by another customer while still returning NULL and leaking no owner data."
+  },
+  {
+    "id": "SG-F06",
+    "status": "fixed",
+    "severity": "medium",
+    "title": "Dashboard widget tests initially failed on missing theme and lazy list content",
+    "detail": "Added the real app theme and scroll-aware assertions. The SecureGuard tests now pass with the production theme and composited layouts."
+  },
+  {
+    "id": "SG-F07",
+    "status": "fixed",
+    "severity": "medium",
+    "title": "Supabase Auth audit-log availability is hosted-environment dependent",
+    "detail": "Hosted verification on 2026-12-13 confirmed auth.audit_log_entries stays empty, so a trusted login gateway (auth-login Edge Function) now proxies password sign-in and records AUTH_LOGIN_SUCCESS/AUTH_LOGIN_FAILURE in security_events. Hosted R01 is operational this way: five failed gateway logins produced a HIGH 68 alert within the window, and the success event is attributed to the authenticated user. Audit-table ingestion still runs defensively when the platform provides rows. Remaining bypass is tracked as SG-F19."
+  },
+  {
+    "id": "SG-F08",
+    "status": "accepted",
+    "severity": "medium",
+    "title": "Storage denials and database server logs are platform telemetry",
+    "detail": "No client-safe database hook exposes Supabase Storage or PostgreSQL server logs to the custom dashboard. STORAGE_ACCESS_DENIED is reserved for a future trusted integration."
+  },
+  {
+    "id": "SG-F09",
+    "status": "accepted",
+    "severity": "low",
+    "title": "Direct profiles.role update attempts are blocked before audit triggers",
+    "detail": "Column grants reject non-service-role role writes before a trigger can run. The database records trusted role changes and verified administrator-RPC attempts, but cannot journal a rejected raw column write. Platform logs remain the fallback."
+  },
+  {
+    "id": "SG-F10",
+    "status": "accepted",
+    "severity": "medium",
+    "title": "AI prompt-injection detection is heuristic",
+    "detail": "Deterministic patterns cover common English and Arabic instruction-override attempts, but they cannot catch every prompt injection. The AI provider output schema and input validation remain in force."
+  },
+  {
+    "id": "SG-F11",
+    "status": "accepted",
+    "severity": "low",
+    "title": "Detection-rate metric under-counts grouped events",
+    "detail": "An alert stores the latest event as evidence, so one grouped alert does not mark every contributing event as alert-linked. The definition is documented and not inflated."
+  },
+  {
+    "id": "SG-F12",
+    "status": "accepted",
+    "severity": "medium",
+    "title": "First security administrator requires a trusted deployment step",
+    "detail": "No user may self-grant administrator access. A service-role operator must run security_bootstrap_admin or insert the first security_admins row after applying migrations."
+  },
+  {
+    "id": "SG-F13",
+    "status": "fixed",
+    "severity": "low",
+    "title": "Dashboard separators rendered double-encoded text",
+    "detail": "Several SecureGuard screens contained mojibake separators (middle dot, arrow, ellipsis, en dash) that displayed as garbled characters. They were replaced with Unicode escapes, and a source-hygiene test plus widget assertions now fail if double-encoded text returns."
+  },
+  {
+    "id": "SG-F14",
+    "status": "fixed",
+    "severity": "medium",
+    "title": "Realtime failure permanently disabled dashboard updates",
+    "detail": "The cubits kept the dead subscription after a Realtime error, so the retry action only refetched a snapshot and the offline banner never cleared. Error handling now releases the subscription, retry resubscribes exactly once, and the first successful event clears the banner. Covered by new cubit tests."
+  },
+  {
+    "id": "SG-F15",
+    "status": "fixed",
+    "severity": "medium",
+    "title": "SecureGuard migration broke the project-wide definer invariant",
+    "detail": "The three security sanitizers in salahly_private were created as invoker routines, so provider_onboarding_rls.sql failed with 'every M5 definer has postgres owner, empty search_path, and no PUBLIC/anon execution' once the SecureGuard migration was applied. Added 202612120002_secureguard_invariants.sql to recreate them as SECURITY DEFINER with postgres ownership and revoked EXECUTE, and added the same invariant assertion to the SecureGuard suite. The full 14-suite regression passes."
+  },
+  {
+    "id": "SG-F16",
+    "status": "fixed",
+    "severity": "low",
+    "title": "Checkpoint evidence never ran the full suite with SecureGuard applied",
+    "detail": "The previous checkpoint ran the SecureGuard suite in isolation, so the definer-invariant regression was invisible. The audit added a permanent invariant assertion to the SecureGuard suite and executed the complete 16-migration, 14-suite regression (fresh and ordered rerun) as acceptance evidence."
+  },
+  {
+    "id": "SG-F17",
+    "status": "fixed",
+    "severity": "high",
+    "title": "Detection missed events that arrived late in an aligned window",
+    "detail": "The evaluator only scanned the aligned window containing the run time, so an event created shortly before a window boundary was never evaluated once the next run crossed that boundary. Hosted verification exposed this: a trusted AI_INPUT_FLAGGED event produced no R06 alert. 202612120003_secureguard_window_catchup.sql evaluates the current and previous windows with per-window dedupe, and the suite asserts the catch-up locally. Hosted re-verification produced the R06 HIGH 55 alert for the previous window, and the scheduled pg_cron run later caught another event in the 03:20 window."
+  },
+  {
+    "id": "SG-F18",
+    "status": "accepted",
+    "severity": "low",
+    "title": "CLI db push pooler connection failed after project restore",
+    "detail": "After restoring the paused hosted project, supabase db push timed out connecting to the pooler while the Management API query path stayed healthy. Migration 202612120003 was applied through the management query endpoint and its version row was recorded in supabase_migrations.schema_migrations, so local/remote migration lists agree. Retry db push before the next release to confirm the pooler path."
+  },
+  {
+    "id": "SG-F19",
+    "status": "accepted",
+    "severity": "low",
+    "title": "Login gateway can be bypassed by calling GoTrue directly",
+    "detail": "The Flutter app signs in through the auth-login function, which produces trusted AUTH_LOGIN_SUCCESS/AUTH_LOGIN_FAILURE events. Any client that calls Supabase Auth directly, or uses the app's automatic fallback when the function is unavailable, is not journaled. Supabase's built-in Auth rate limits still apply. Closing this fully needs platform Auth audit logs or a password-verification Auth Hook."
+  }
+]

@@ -262,6 +262,7 @@ class LoopbackBackend {
       incoming.uri,
       body.isEmpty ? {} : jsonDecode(body) as Map<String, dynamic>,
       incoming.headers.value(HttpHeaders.authorizationHeader),
+      incoming.headers.contentType?.mimeType,
     );
     calls.add(call);
     final reply = await intercept?.call(call) ?? _respond(call);
@@ -300,11 +301,18 @@ class LoopbackBackend {
 }
 
 class Call {
-  const Call(this.method, this.uri, this.json, this.authorization);
+  const Call(
+    this.method,
+    this.uri,
+    this.json,
+    this.authorization, [
+    this.contentType,
+  ]);
   final String method;
   final Uri uri;
   final Map<String, dynamic> json;
   final String? authorization;
+  final String? contentType;
   bool isRpc(String name) => uri.path == '/rest/v1/rpc/$name';
 }
 

@@ -2,16 +2,19 @@ import 'dart:async';
 
 import '../../imports/imports.dart';
 import '../../data/repositories/auth_repository.dart';
+import '../../data/repositories/ai_diagnosis_repository.dart';
 import '../../data/repositories/auth_repository_impl.dart';
 import '../../data/repositories/demo_auth_repository.dart';
 import '../../data/repositories/catalog_repository.dart';
 import '../../data/repositories/notifications_repository.dart';
 import '../../data/repositories/provider_repository.dart';
 import '../../data/repositories/service_request_repository.dart';
+import '../../data/repositories/security_repository.dart';
 import '../../data/repositories/marketplace_repository.dart';
 import '../../data/repositories/matching_repository.dart';
 import '../../data/repositories/maintenance_repository.dart';
 import '../../data/repositories/inspection_dispatch_repository.dart';
+import '../../data/repositories/demo_inspection_dispatch_store.dart';
 import '../../data/repositories/demo_maintenance_store.dart';
 import '../../data/repositories/demo_marketplace_store.dart';
 import '../../services/request_photo_picker.dart';
@@ -32,6 +35,8 @@ class StateWrapper extends StatelessWidget {
   final MatchingRepository? matchingRepository;
   final MaintenanceRepository? maintenanceRepository;
   final InspectionDispatchRepository? inspectionDispatchRepository;
+  final AiDiagnosisRepository? aiDiagnosisRepository;
+  final SecurityRepository? securityRepository;
 
   const StateWrapper({
     super.key,
@@ -46,17 +51,25 @@ class StateWrapper extends StatelessWidget {
     this.matchingRepository,
     this.maintenanceRepository,
     this.inspectionDispatchRepository,
+    this.aiDiagnosisRepository,
+    this.securityRepository,
   });
 
   @override
   Widget build(BuildContext context) {
+    final useInspectionPrototype =
+        (authRepository?.isDemo ?? AppConfig.isDemoMode) &&
+        serviceRequestRepository == null &&
+        marketplaceRepository == null &&
+        maintenanceRepository == null &&
+        inspectionDispatchRepository == null;
     return MultiRepositoryProvider(
       providers: [
         RepositoryProvider<AuthRepository>(
           create: (_) =>
               authRepository ??
               (AppConfig.isDemoMode
-                  ? DemoAuthRepository()
+                  ? DemoAuthRepository(environment: AppConfig.demoCredentials)
                   : AuthRepositoryImpl()),
           dispose: (repository) => unawaited(repository.dispose()),
         ),
@@ -74,6 +87,19 @@ class StateWrapper extends StatelessWidget {
                 : AppConfig.supabase!,
           ),
         ),
+        // Build the visit and its capacity claim together, whichever feature
+        // opens first. Injected transaction stores are never populated here.
+        if (useInspectionPrototype)
+          RepositoryProvider<DemoInspectionDispatchStore>(
+            create: (_) => DemoInspectionDispatchStore.prototype(),
+          ),
+        RepositoryProvider<DemoMarketplaceStore>(
+          create: (context) =>
+              serviceRequestRepository?.demoStore ??
+              (useInspectionPrototype
+                  ? context.read<DemoInspectionDispatchStore>().marketplace
+                  : DemoMarketplaceStore.prototype()),
+        ),
         RepositoryProvider<ProviderRepository>(
           create: (context) =>
               providerRepository ??
@@ -82,18 +108,14 @@ class StateWrapper extends StatelessWidget {
                 client: context.read<AuthRepository>().isDemo
                     ? null
                     : AppConfig.supabase!,
+                demoStore: context.read<AuthRepository>().isDemo
+                    ? context.read<DemoMarketplaceStore>()
+                    : null,
               ),
         ),
         RepositoryProvider<VerificationDocumentPicker>(
           create: (_) =>
               verificationDocumentPicker ?? VerificationDocumentPicker.instance,
-        ),
-        // Both inventory and service requests use the same local demo records.
-        // This lazy provider is never read by the live Supabase composition.
-        RepositoryProvider<DemoMarketplaceStore>(
-          create: (_) =>
-              serviceRequestRepository?.demoStore ??
-              DemoMarketplaceStore.prototype(),
         ),
         RepositoryProvider<MaintenanceRepository>(
           create: (context) =>
@@ -105,7 +127,9 @@ class StateWrapper extends StatelessWidget {
                 auth: context.read<AuthRepository>(),
                 providerRepository: context.read<ProviderRepository>(),
                 catalogRepository: context.read<CatalogRepository>(),
-                demoStore: context.read<AuthRepository>().isDemo
+                demoStore: useInspectionPrototype
+                    ? context.read<DemoInspectionDispatchStore>().maintenance
+                    : context.read<AuthRepository>().isDemo
                     ? DemoMaintenanceStore(
                         marketplace: context.read<DemoMarketplaceStore>(),
                       )
@@ -129,6 +153,25 @@ class StateWrapper extends StatelessWidget {
         ),
         RepositoryProvider<RequestPhotoPicker>(
           create: (_) => requestPhotoPicker ?? RequestPhotoPicker.instance,
+        ),
+        RepositoryProvider<AiDiagnosisRepository>(
+          create: (context) =>
+              aiDiagnosisRepository ??
+              AiDiagnosisRepository(
+                authRepository: context.read<AuthRepository>(),
+                client: context.read<AuthRepository>().isDemo
+                    ? null
+                    : AppConfig.supabase!,
+              ),
+          dispose: (repository) => unawaited(repository.dispose()),
+        ),
+        RepositoryProvider<SecurityRepository>(
+          create: (context) =>
+              securityRepository ??
+              (context.read<AuthRepository>().isDemo
+                  ? DemoSecurityRepository()
+                  : SupabaseSecurityRepository(AppConfig.supabase!)),
+          dispose: (repository) => unawaited(repository.dispose()),
         ),
         RepositoryProvider<RequestLocationService>(
           create: (_) =>
@@ -163,6 +206,9 @@ class StateWrapper extends StatelessWidget {
               inspectionDispatchRepository ??
               InspectionDispatchRepository(
                 authRepository: context.read<AuthRepository>(),
+                demoStore: useInspectionPrototype
+                    ? context.read<DemoInspectionDispatchStore>()
+                    : null,
                 marketplaceStore: context
                     .read<ServiceRequestRepository>()
                     .demoStore,

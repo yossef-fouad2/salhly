@@ -15,18 +15,20 @@ const uiQuoteId = '123e4567-e89b-42d3-a456-426614174102';
 const uiJobId = '123e4567-e89b-42d3-a456-426614174103';
 final uiNow = DateTime.utc(2026, 11, 9, 12);
 
-MarketplaceListing uiListing({String requestId = uiRequestId}) =>
-    MarketplaceListing(
-      requestId: requestId,
-      categoryId: 'demo-plumbing',
-      categoryNameEn: 'Plumbing',
-      categoryNameAr: 'سباكة',
-      categoryIconKey: 'plumbing',
-      summary: 'A newly written public plumbing summary.',
-      city: 'Cairo',
-      publishedAt: uiNow,
-      requestStatus: ServiceRequestStatus.open,
-    );
+MarketplaceListing uiListing({
+  String requestId = uiRequestId,
+  String city = 'Cairo',
+}) => MarketplaceListing(
+  requestId: requestId,
+  categoryId: 'demo-plumbing',
+  categoryNameEn: 'Plumbing',
+  categoryNameAr: 'سباكة',
+  categoryIconKey: 'plumbing',
+  summary: 'A newly written public plumbing summary.',
+  city: city,
+  publishedAt: uiNow,
+  requestStatus: ServiceRequestStatus.open,
+);
 
 ProviderQuote uiQuote({
   String id = uiQuoteId,
@@ -159,6 +161,11 @@ class MarketplaceUiRepository extends MarketplaceRepository {
   int jobLoads = 0;
   int jobsLoads = 0;
   int storedRetries = 0;
+  int reviewLoads = 0;
+  int? rating;
+  Failure? reviewFailure;
+  final submittedRatings = <int>[];
+  Completer<Either<Failure, int>>? pendingReview;
   MarketplaceCursor? lastCursor;
   final users = <String>[];
   final drafts = <QuoteDraft>[];
@@ -376,6 +383,33 @@ class MarketplaceUiRepository extends MarketplaceRepository {
     jobLoads++;
     return pendingJob?.future ??
         (readFailure != null ? left(readFailure!) : right(job));
+  }
+
+  @override
+  FutureEither<int?> loadJobReview(
+    String jobId, {
+    required String userId,
+  }) async {
+    reviewLoads++;
+    return reviewFailure == null ? right(rating) : left(reviewFailure!);
+  }
+
+  @override
+  FutureEither<int> submitJobReview(
+    String jobId, {
+    required String userId,
+    required int rating,
+  }) async {
+    submittedRatings.add(rating);
+    final result = pendingReview != null
+        ? await pendingReview!.future
+        : reviewFailure != null
+        ? left<Failure, int>(reviewFailure!)
+        : right<Failure, int>(rating);
+    return result.map((saved) {
+      this.rating = saved;
+      return saved;
+    });
   }
 
   @override

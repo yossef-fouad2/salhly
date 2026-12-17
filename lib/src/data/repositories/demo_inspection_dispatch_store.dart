@@ -8,12 +8,93 @@ import '../models/inspection_dispatch.dart';
 import '../models/maintenance.dart';
 import '../models/matching.dart';
 import '../models/user_model.dart';
+import 'catalog_repository.dart';
 import 'demo_maintenance_store.dart';
 import 'demo_marketplace_store.dart';
 
-/// Session-local transactions. Construction creates no presence, offers or visits.
+/// Stores session-local inspection transactions, empty by default.
 class DemoInspectionDispatchStore {
   DemoInspectionDispatchStore({required this.maintenance});
+
+  /// Creates the whole populated demo graph before any participant can use it.
+  factory DemoInspectionDispatchStore.prototype({DateTime? now}) {
+    final market = DemoMarketplaceStore.prototype(now: now);
+    final requestedAt = market.prototypeSeededAt!.subtract(
+      const Duration(minutes: 5),
+    );
+    final store = DemoInspectionDispatchStore(
+      maintenance: DemoMaintenanceStore(marketplace: market, now: requestedAt),
+    );
+    const customer = AppUser(
+      id: DemoMarketplaceStore.sampleCustomerId,
+      email: 'customer@salahly.demo',
+      name: 'Demo Customer',
+    );
+    final sample = DemoMaintenanceStore.sampleProviders.singleWhere(
+      (provider) => provider.id == 'demo-ac-two',
+    );
+    final technician = AppUser(
+      id: sample.id,
+      name: sample.name,
+      email: sample.email,
+      role: UserRole.provider,
+    );
+    final appliance = store.maintenance.appliances.values.firstWhere(
+      (item) => item.customerId == customer.id && item.type == sample.type,
+    );
+    final draft = DispatchDraft(
+      id: '73600000-0000-4000-8000-000000000001',
+      applianceId: appliance.id,
+      summary: 'Sample: AC fan inspection',
+      description: 'Synthetic booking for a rattling AC fan. No inspection or repair has taken place.',
+      city: 'Cairo',
+      address: 'Sample flat 3, Prototype Building (not a real address)',
+      point: const DispatchPoint(latitude: 30.0444, longitude: 31.2357),
+      locationConsent: true,
+      disclosureConsent: true,
+    );
+    final active = {
+      for (final category in CatalogRepository.demoCategories)
+        if (category.isActive) category.id,
+    };
+
+    // Replay the historical sample through normal pricing, disclosure and
+    // capacity transitions. The synthetic provider point is never exposed.
+    store._availability(
+      technician,
+      const {
+        'p_online': true,
+        'p_consent': true,
+        'p_latitude': 30.042,
+        'p_longitude': 31.231,
+      },
+      active,
+      requestedAt,
+    );
+    store._submit(
+      customer,
+      {'p_request_id': draft.id, 'p_input': draft.toInput()},
+      active,
+      requestedAt,
+    );
+    final offer = store.offers.values.single;
+    store._respond(
+      technician,
+      offer,
+      true,
+      active,
+      requestedAt.add(const Duration(seconds: 10)),
+      simulated: true,
+    );
+    store._approve(
+      customer,
+      {'p_request_id': draft.id, 'p_offer_id': offer.id},
+      active,
+      requestedAt.add(const Duration(seconds: 25)),
+    );
+    store.presence.remove(technician.id);
+    return store;
+  }
 
   final DemoMaintenanceStore maintenance;
   DemoMarketplaceStore get marketplace => maintenance.marketplace;

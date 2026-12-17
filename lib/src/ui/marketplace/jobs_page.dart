@@ -201,10 +201,7 @@ class _JobsView extends StatelessWidget {
                           ),
                           SizedBox(height: AppSpacing.sm),
                           Text(visit.providerName),
-                          Text(
-                            'dispatch.visit_status.${visit.status.wireName}'
-                                .tr(),
-                          ),
+                          Text('dispatch.status.${visit.status.wireName}'.tr()),
                           Text(marketplaceMoney(context, visit.fee.feeMinor)),
                           Text(
                             'dispatch.visit_created'.tr(

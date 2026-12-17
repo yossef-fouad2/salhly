@@ -6,10 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/storage_service.dart';
 
 class BackendSettings {
-  const BackendSettings.demo()
-      : isDemo = true,
-        url = '',
-        publicKey = '';
+  const BackendSettings.demo() : isDemo = true, url = '', publicKey = '';
 
   const BackendSettings._({
     required this.isDemo,
@@ -54,9 +51,9 @@ class BackendSettings {
     final parts = key.split('.');
     if (parts.length != 3) return false;
     try {
-      final payload = jsonDecode(utf8.decode(base64Url.decode(
-        base64Url.normalize(parts[1]),
-      )));
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
       return payload is Map<String, dynamic> && payload['role'] == 'anon';
     } on FormatException {
       return false;
@@ -71,6 +68,14 @@ class AppConfig {
   static SupabaseClient? supabase;
 
   static bool get isDemoMode => settings.isDemo;
+
+  static Map<String, String> get demoCredentials {
+    try {
+      return dotenv.env;
+    } on StateError {
+      return const {};
+    }
+  }
 
   static Future<void> init() async {
     await dotenv.load(fileName: '.env', isOptional: true);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ import 'package:salahly/src/shared/wrappers/state_wrapper.dart';
 import 'package:salahly/src/ui/auth/signup_screen.dart';
 import 'package:salahly/src/ui/auth/verify_email_screen.dart';
 import 'package:salahly/src/ui/auth/widgets/account_role_card.dart';
+import 'package:salahly/src/ui/auth/widgets/auth_controls.dart';
 import 'package:salahly/src/ui/auth/widgets/auth_layout.dart';
 import 'package:salahly/src/ui/onboarding/onboarding_page.dart';
 import 'package:salahly/src/utils/typedefs.dart';
@@ -51,6 +53,11 @@ class _DelayedSignUpRepository extends DemoAuthRepository {
       role: role,
     );
   }
+}
+
+class _NonDemoPresentationRepository extends DemoAuthRepository {
+  @override
+  bool get isDemo => false;
 }
 
 Future<void> _pumpApp(
@@ -104,6 +111,28 @@ Future<void> _tap(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
+double _primaryContrast(WidgetTester tester, Finder label) {
+  final context = tester.element(label);
+  final fill = context.findAncestorWidgetOfExactType<Material>()!.color!;
+  final background = Color.alphaBlend(
+    fill,
+    Theme.of(context).scaffoldBackgroundColor,
+  );
+  final text = tester
+      .widget<RichText>(
+        find.descendant(of: label, matching: find.byType(RichText)),
+      )
+      .text
+      .style!;
+  final foreground = Color.alphaBlend(
+    text.foreground?.color ?? text.color!,
+    background,
+  );
+  final ink = foreground.computeLuminance();
+  final surface = background.computeLuminance();
+  return (math.max(ink, surface) + 0.05) / (math.min(ink, surface) + 0.05);
+}
+
 void _expectFinishedEntrance(WidgetTester tester) {
   expect(find.byType(StaggeredEntrance), findsOneWidget);
   final fades = find.descendant(
@@ -142,7 +171,7 @@ void main() {
     expect(selection(customer).properties.checked, isTrue);
     expect(selection(provider).properties.checked, isFalse);
 
-    await _tap(tester, 'I am a professional');
+    await _tap(tester, 'I provide home services');
     expect(selection(customer).properties.checked, isFalse);
     expect(selection(provider).properties.checked, isTrue);
     expect(tester.state(find.byType(StaggeredEntrance)), same(entrance));
@@ -171,7 +200,7 @@ void main() {
     await tester.tap(find.byTooltip('Show password').first);
     await tester.pumpAndSettle();
     final form = tester.state(find.byType(Form));
-    await _tap(tester, 'I need home services');
+    await _tap(tester, 'I need a home service');
     expect(selection(signupCustomer).properties.checked, isTrue);
     expect(selection(signupProvider).properties.checked, isFalse);
     expect(tester.state(find.byType(Form)), same(form));
@@ -215,6 +244,8 @@ void main() {
       await tester.enterText(_field('Confirm password'), 'Password123!');
       final submit = find.text('Create an account').last;
       await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      expect(submit.hitTestable(), findsOneWidget);
       await tester.tap(submit);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
@@ -247,8 +278,35 @@ void main() {
       await _pumpApp(tester);
       final form = tester.state(find.byType(Form));
       final entrance = tester.state(find.byType(StaggeredEntrance));
-      await tester.enterText(_field('Email'), 'missing@example.com');
-      await tester.enterText(_field('Password'), 'Password123!');
+      Finder editor(String label) => find.descendant(
+        of: _field(label),
+        matching: find.byType(EditableText),
+      );
+      final email = editor('Email');
+      final password = editor('Password');
+      final emailContext = tester.element(email);
+      final passwordContext = tester.element(password);
+      final group = emailContext.findAncestorWidgetOfExactType<AuthGroup>();
+      expect(group, isNotNull);
+      expect(
+        passwordContext.findAncestorWidgetOfExactType<AuthGroup>(),
+        same(group),
+      );
+      expect(
+        AutofillGroup.of(passwordContext),
+        same(AutofillGroup.of(emailContext)),
+      );
+      for (final (input, hint) in [
+        (email, AutofillHints.email),
+        (password, AutofillHints.password),
+      ]) {
+        expect(
+          tester.widget<EditableText>(input).autofillHints,
+          contains(hint),
+        );
+      }
+      await tester.enterText(email, 'missing@example.com');
+      await tester.enterText(password, 'Password123!');
       await tester.ensureVisible(find.byTooltip('Show password'));
       await tester.tap(find.byTooltip('Show password'));
       await tester.pumpAndSettle();
@@ -258,8 +316,13 @@ void main() {
       expect(tester.state(find.byType(StaggeredEntrance)), same(entrance));
       _expectFinishedEntrance(tester);
 
+      await tester.showKeyboard(email);
       tester.view.physicalSize = const Size(1200, 900);
       await tester.pumpAndSettle();
+      expect(
+        tester.widget<EditableText>(email).focusNode.hasPrimaryFocus,
+        isTrue,
+      );
       expect(tester.state(find.byType(Form)), same(form));
       expect(
         tester.widget<AppTextField>(_field('Password')).obscureText,
@@ -269,9 +332,14 @@ void main() {
         tester.widget<AppTextField>(_field('Email')).controller!.text,
         'missing@example.com',
       );
-      await _tap(tester, 'Arabic');
+      await _tap(tester, 'العربية');
       final context = tester.element(find.byType(AuthLayout));
       expect(Directionality.of(context), TextDirection.rtl);
+      expect(find.text('English'), findsOneWidget);
+      final heading = tester.widget<Text>(
+        find.text('auth.log_in'.tr(context: context)),
+      );
+      expect(heading.style?.letterSpacing, 0);
       expect(find.text('app.name'.tr(context: context)), findsOneWidget);
       expect(find.text('Salhly'), findsNothing);
       expect(tester.state(find.byType(Form)), same(form));
@@ -287,6 +355,22 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('non-demo verification and reset have no sample notice or code', (
+    tester,
+  ) async {
+    await _pumpApp(tester, authRepository: _NonDemoPresentationRepository());
+    for (final route in [
+      AppRouteNames.verifyEmail,
+      AppRouteNames.resetPassword,
+    ]) {
+      tester.element(find.byType(AuthLayout)).goNamed(route);
+      await tester.pumpAndSettle();
+      expect(_field('Email code'), findsOneWidget);
+      expect(find.text('Demo mode'), findsNothing);
+      expect(find.textContaining(DemoAuthRepository.demoCode), findsNothing);
+    }
+  });
 
   for (final variant in [
     (const Size(320, 640), const Locale('en'), Brightness.light, 2.0, 260.0),
@@ -323,10 +407,67 @@ void main() {
             );
         await tester.pumpAndSettle();
         final context = tester.element(find.byType(AuthLayout));
-        final action = find.text(page.$2.tr(context: context)).last;
-        await tester.ensureVisible(action);
-        await tester.pumpAndSettle();
-        expect(action.hitTestable(), findsOneWidget);
+        final identifierFields = find.byWidgetPredicate(
+          (widget) =>
+              widget is AppTextField &&
+              (widget.keyboardType == TextInputType.emailAddress ||
+                  widget.keyboardType == TextInputType.number),
+        );
+        for (final input in tester.widgetList<EditableText>(
+          find.descendant(
+            of: identifierFields,
+            matching: find.byType(EditableText),
+          ),
+        )) {
+          expect(input.textDirection, TextDirection.ltr);
+        }
+        for (final label
+            in find
+                .descendant(
+                  of: identifierFields,
+                  matching: find.byType(InputDecorator),
+                )
+                .evaluate()) {
+          expect(Directionality.of(label), Directionality.of(context));
+        }
+        final hasCode =
+            page.$1 == AppRouteNames.verifyEmail ||
+            page.$1 == AppRouteNames.resetPassword;
+        const code = DemoAuthRepository.demoCode;
+        expect(
+          find.textContaining(code),
+          hasCode ? findsOneWidget : findsNothing,
+        );
+        if (hasCode && variant.$2.languageCode == 'ar') {
+          expect(find.textContaining('\u2066$code\u2069'), findsOneWidget);
+        }
+        final action = find.descendant(
+          of: find.byType(AuthPrimaryButton),
+          matching: find.text(page.$2.tr(context: context)),
+        );
+        for (final label in [
+          find.text('auth.switch_language'.tr(context: context)),
+          action,
+        ]) {
+          final control = find.ancestor(
+            of: label,
+            matching: find.bySubtype<ButtonStyleButton>(),
+          );
+          await tester.ensureVisible(control);
+          await tester.pumpAndSettle();
+          expect(label.hitTestable(), findsOneWidget);
+          expect(
+            tester.getSize(control).shortestSide,
+            greaterThanOrEqualTo(kMinInteractiveDimension),
+            reason: 'Tap target for $label on ${page.$1}',
+          );
+        }
+        expect(Theme.of(tester.element(action)).brightness, variant.$3);
+        expect(
+          _primaryContrast(tester, action),
+          greaterThanOrEqualTo(4.5),
+          reason: '${page.$1} primary action in ${variant.$3.name} mode',
+        );
         expect(
           Directionality.of(context),
           variant.$2.languageCode == 'ar'

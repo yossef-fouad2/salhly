@@ -2,12 +2,17 @@ import 'dart:async';
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:fpdart/fpdart.dart';
 
 import '../../data/models/maintenance.dart';
+import '../../data/models/ai_diagnosis.dart';
+import '../../data/models/grounded_estimate.dart';
+import '../../data/models/repair_scope_matcher.dart';
 import '../../data/models/service_category.dart';
 import '../../data/models/service_request.dart';
 import '../../data/repositories/catalog_repository.dart';
+import '../../data/repositories/ai_diagnosis_repository.dart';
 import '../../data/repositories/maintenance_repository.dart';
 import '../../data/repositories/marketplace_repository.dart';
 import '../../data/repositories/service_request_repository.dart';
@@ -21,7 +26,7 @@ import '../marketplace/marketplace_session.dart';
 enum RequestFormOperation { idle, loading, picking, locating, submitting }
 
 class ServiceRequestFormState extends Equatable {
-  const ServiceRequestFormState({
+  ServiceRequestFormState({
     required this.draft,
     this.categories = const [],
     this.catalogLoaded = false,
@@ -38,6 +43,17 @@ class ServiceRequestFormState extends Equatable {
     this.submitted,
     this.errorMessage,
     this.locationMessage,
+    this.photoAssessment,
+    this.estimateRevision = 0,
+    this.estimate,
+    this.estimateLoading = false,
+    this.estimateMessage,
+    this.aiSuggestion,
+    this.aiLoading = false,
+    this.aiConsent = false,
+    this.aiPhotoId,
+    this.aiMessage,
+    this.aiAppliedRevision = 0,
   });
 
   final ServiceRequestDraft draft;
@@ -56,6 +72,96 @@ class ServiceRequestFormState extends Equatable {
   final ServiceRequest? submitted;
   final String? errorMessage;
   final String? locationMessage;
+  // Null means no photo assessment; (scope: null) means the assessment abstained.
+  final ({RepairScope? scope})? photoAssessment;
+  final int estimateRevision;
+  final GroundedEstimate? estimate;
+  final bool estimateLoading;
+  final String? estimateMessage;
+  final AiDiagnosis? aiSuggestion;
+  final bool aiLoading;
+  final bool aiConsent;
+  final String? aiPhotoId;
+  final String? aiMessage;
+  final int aiAppliedRevision;
+
+  RequestPhotoInput? get aiPhoto =>
+      draft.photos.where((photo) => photo.id == aiPhotoId).firstOrNull ??
+      draft.photos.firstOrNull;
+
+  bool get hasEstimateDescription =>
+      draft.description.trim().runes.length >= 10 &&
+      draft.description.runes.length <= 1000;
+  bool get aiInputReady => aiPhoto != null && hasEstimateDescription;
+
+  late final RepairScope? estimateScope = _matchScope();
+
+  RepairScope? _matchScope() {
+    if (!hasEstimateDescription) return null;
+    final linked = selectedAppliance?.type;
+    if (draft.applianceId != null && linked == null) return null;
+    var textScope = matchRepairScope(draft.description, applianceType: linked);
+    if (textScope == null &&
+        linked == null &&
+        categories.any(
+          (c) =>
+              c.isActive &&
+              c.id == draft.categoryId &&
+              c.slug == ApplianceType.airConditioner.categorySlug,
+        )) {
+      textScope = matchRepairScope(
+        draft.description,
+        applianceType: ApplianceType.airConditioner,
+      );
+    }
+    final photo = photoAssessment;
+    if (photo == null) return textScope;
+    final scope = photo.scope;
+    if (scope == null ||
+        (linked != null && linked != scope.applianceType) ||
+        conflictsWithRepairAppliance(draft.description, scope.applianceType)) {
+      return null;
+    }
+    final reportedWork =
+        textScope ??
+        matchRepairScope(draft.description, applianceType: scope.applianceType);
+    return reportedWork == null || reportedWork == scope ? scope : null;
+  }
+
+  bool get estimateFromPhoto =>
+      photoAssessment?.scope != null && estimateScope != null;
+
+  late final EstimateInput? estimateInput = _buildEstimateInput();
+
+  EstimateInput? _buildEstimateInput() {
+    final scope = estimateScope;
+    if (scope == null) return null;
+    final type = scope.applianceType;
+    final category = categories
+        .where((c) => c.isActive && c.slug == type.categorySlug)
+        .firstOrNull;
+    return category == null
+        ? null
+        : EstimateInput(
+            categoryId: category.id,
+            type: type,
+            city: draft.city,
+            scope: scope,
+          );
+  }
+
+  bool get estimateCategoryMismatch {
+    final input = estimateInput;
+    return input != null &&
+        draft.categoryId != null &&
+        input.categoryId != draft.categoryId;
+  }
+
+  bool get _canPrice =>
+      !outcomeUncertain &&
+      saved == null &&
+      submitted == null &&
+      operation != RequestFormOperation.submitting;
 
   bool get isBusy => operation != RequestFormOperation.idle;
   bool get canEdit =>
@@ -99,26 +205,99 @@ class ServiceRequestFormState extends Equatable {
     ServiceRequest? submitted,
     String? errorMessage,
     String? locationMessage,
-  }) => ServiceRequestFormState(
-    draft: draft ?? this.draft,
-    categories: categories ?? this.categories,
-    catalogLoaded: catalogLoaded ?? this.catalogLoaded,
-    appliances: appliances ?? this.appliances,
-    applianceCategories: applianceCategories ?? this.applianceCategories,
-    appliancesLoading: appliancesLoading ?? this.appliancesLoading,
-    appliancesLoaded: appliancesLoaded ?? this.appliancesLoaded,
-    applianceMessage: identical(applianceMessage, _unchanged)
-        ? this.applianceMessage
-        : applianceMessage as String?,
-    step: step ?? this.step,
-    operation: operation ?? this.operation,
-    isDirty: isDirty ?? this.isDirty,
-    outcomeUncertain: outcomeUncertain ?? this.outcomeUncertain,
-    saved: saved ?? this.saved,
-    submitted: submitted ?? this.submitted,
-    errorMessage: errorMessage,
-    locationMessage: locationMessage,
-  );
+    Object? photoAssessment = _unchanged,
+    Object? estimate = _unchanged,
+    bool? estimateLoading,
+    Object? estimateMessage = _unchanged,
+    Object? aiSuggestion = _unchanged,
+    bool? aiLoading,
+    bool? aiConsent,
+    Object? aiPhotoId = _unchanged,
+    Object? aiMessage = _unchanged,
+    int? aiAppliedRevision,
+  }) {
+    final problemChanged =
+        draft != null &&
+        (draft.categoryId != this.draft.categoryId ||
+            draft.applianceId != this.draft.applianceId ||
+            draft.title != this.draft.title ||
+            draft.description != this.draft.description ||
+            !listEquals(draft.photos, this.draft.photos));
+    final selectedPhotoChanged =
+        !identical(aiPhotoId, _unchanged) && aiPhotoId != this.aiPhotoId;
+    final nextPhoto = !identical(photoAssessment, _unchanged)
+        ? photoAssessment as ({RepairScope? scope})?
+        : problemChanged ||
+              selectedPhotoChanged ||
+              (aiConsent == false && this.aiConsent)
+        ? null
+        : this.photoAssessment;
+    final changed =
+        problemChanged ||
+        selectedPhotoChanged ||
+        nextPhoto != this.photoAssessment ||
+        (draft != null && draft.city.trim() != this.draft.city.trim()) ||
+        (categories != null && !listEquals(categories, this.categories)) ||
+        (appliances != null &&
+            (draft ?? this.draft).applianceId != null &&
+            !listEquals(appliances, this.appliances)) ||
+        (operation == RequestFormOperation.submitting &&
+            this.operation != operation) ||
+        (outcomeUncertain == true && !this.outcomeUncertain) ||
+        saved != null ||
+        submitted != null;
+    return ServiceRequestFormState(
+      draft: draft ?? this.draft,
+      categories: categories ?? this.categories,
+      catalogLoaded: catalogLoaded ?? this.catalogLoaded,
+      appliances: appliances ?? this.appliances,
+      applianceCategories: applianceCategories ?? this.applianceCategories,
+      appliancesLoading: appliancesLoading ?? this.appliancesLoading,
+      appliancesLoaded: appliancesLoaded ?? this.appliancesLoaded,
+      applianceMessage: identical(applianceMessage, _unchanged)
+          ? this.applianceMessage
+          : applianceMessage as String?,
+      step: step ?? this.step,
+      operation: operation ?? this.operation,
+      isDirty: isDirty ?? this.isDirty,
+      outcomeUncertain: outcomeUncertain ?? this.outcomeUncertain,
+      saved: saved ?? this.saved,
+      submitted: submitted ?? this.submitted,
+      errorMessage: errorMessage,
+      locationMessage: locationMessage,
+      photoAssessment: nextPhoto,
+      estimateRevision: estimateRevision + (changed ? 1 : 0),
+      estimate: changed
+          ? null
+          : identical(estimate, _unchanged)
+          ? this.estimate
+          : estimate as GroundedEstimate?,
+      estimateLoading: changed
+          ? false
+          : estimateLoading ?? this.estimateLoading,
+      estimateMessage: changed
+          ? null
+          : identical(estimateMessage, _unchanged)
+          ? this.estimateMessage
+          : estimateMessage as String?,
+      aiSuggestion: problemChanged
+          ? null
+          : identical(aiSuggestion, _unchanged)
+          ? this.aiSuggestion
+          : aiSuggestion as AiDiagnosis?,
+      aiLoading: problemChanged ? false : aiLoading ?? this.aiLoading,
+      aiConsent: problemChanged ? false : aiConsent ?? this.aiConsent,
+      aiPhotoId: identical(aiPhotoId, _unchanged)
+          ? this.aiPhotoId
+          : aiPhotoId as String?,
+      aiMessage: identical(aiMessage, _unchanged)
+          ? problemChanged
+                ? null
+                : this.aiMessage
+          : aiMessage as String?,
+      aiAppliedRevision: aiAppliedRevision ?? this.aiAppliedRevision,
+    );
+  }
 
   @override
   bool get stringify => false;
@@ -141,6 +320,17 @@ class ServiceRequestFormState extends Equatable {
     submitted,
     errorMessage,
     locationMessage,
+    photoAssessment,
+    estimateRevision,
+    estimate,
+    estimateLoading,
+    estimateMessage,
+    aiSuggestion,
+    aiLoading,
+    aiConsent,
+    aiPhotoId,
+    aiMessage,
+    aiAppliedRevision,
   ];
 }
 
@@ -155,6 +345,7 @@ class ServiceRequestFormCubit extends Cubit<ServiceRequestFormState> {
     MarketplaceRepository? marketplaceRepository,
     SessionBloc? session,
     MaintenanceRepository? maintenanceRepository,
+    this._aiRepository,
     String? initialCategoryId,
     this._initialApplianceId,
     String initialCity = '',
@@ -197,6 +388,8 @@ class ServiceRequestFormCubit extends Cubit<ServiceRequestFormState> {
   final RequestLocationService _locationService;
   final MaintenanceRepository? _maintenance;
   final MarketplaceRepository? _marketplace;
+  final AiDiagnosisRepository? _aiRepository;
+  bool get aiIsDemo => _aiRepository?.isDemo ?? true;
   MarketplaceSession? _session;
   final DateTime Function() _now;
   String? _initialApplianceId;
@@ -204,6 +397,256 @@ class ServiceRequestFormCubit extends Cubit<ServiceRequestFormState> {
   int _cityRevision = 0;
   int _addressRevision = 0;
   int _locationGeneration = 0;
+  Timer? _estimateDebounce;
+  int _aiGeneration = 0;
+
+  @override
+  void onChange(Change<ServiceRequestFormState> change) {
+    final previous = change.currentState;
+    final next = change.nextState;
+    if (previous.draft.categoryId != next.draft.categoryId ||
+        previous.draft.applianceId != next.draft.applianceId ||
+        previous.draft.title != next.draft.title ||
+        previous.draft.description != next.draft.description ||
+        !listEquals(previous.draft.photos, next.draft.photos) ||
+        previous.aiPhotoId != next.aiPhotoId ||
+        previous.aiConsent != next.aiConsent ||
+        previous.step != next.step) {
+      _aiGeneration++;
+    }
+    if (previous.estimateRevision != next.estimateRevision ||
+        previous._canPrice != next._canPrice) {
+      _estimateDebounce?.cancel();
+      if (_maintenance != null &&
+          next._canPrice &&
+          next.hasEstimateDescription &&
+          (next.estimateInput?.valid ?? false)) {
+        _estimateDebounce = Timer(
+          const Duration(milliseconds: 400),
+          () => unawaited(previewEstimate()),
+        );
+      }
+    }
+    super.onChange(change);
+  }
+
+  void selectAiPhoto(String id) {
+    if (!state.canEdit ||
+        !state.draft.photos.any((photo) => photo.id == id) ||
+        state.aiPhoto?.id == id) {
+      return;
+    }
+    emit(
+      state.copyWith(
+        aiPhotoId: id,
+        aiSuggestion: null,
+        aiLoading: false,
+        aiConsent: false,
+        aiMessage: null,
+      ),
+    );
+  }
+
+  void setAiConsent(bool value) {
+    if (!state.canEdit) return;
+    if (!value) return dismissAiSuggestion();
+    if (state.aiLoading) return;
+    emit(state.copyWith(aiConsent: value, aiMessage: null));
+  }
+
+  Future<void> analyzeProblem({required String locale}) async {
+    if (isClosed ||
+        _session?.active == false ||
+        !state.canEdit ||
+        state.step != 0 ||
+        state.aiLoading ||
+        _aiRepository == null) {
+      return;
+    }
+    if (!state.aiInputReady || !state.aiConsent) {
+      emit(
+        state.copyWith(
+          aiMessage: !state.aiConsent ? 'ai.errors.consent' : 'ai.errors.input',
+        ),
+      );
+      return;
+    }
+    final generation = ++_aiGeneration;
+    final photo = state.aiPhoto!;
+    final description = state.draft.description;
+    bool active() =>
+        !isClosed &&
+        _session?.active != false &&
+        generation == _aiGeneration &&
+        state.aiConsent &&
+        !state.outcomeUncertain &&
+        state.saved == null &&
+        state.submitted == null &&
+        state.step == 0 &&
+        state.operation != RequestFormOperation.submitting;
+    emit(
+      state.copyWith(
+        aiLoading: true,
+        aiSuggestion: null,
+        photoAssessment: null,
+        aiMessage: null,
+      ),
+    );
+    final result = await _aiRepository.analyze(
+      userId: _userId,
+      photo: photo,
+      description: description,
+      locale: locale,
+      consent: true,
+      isActive: active,
+    );
+    if (!active()) return;
+    result.fold(
+      (failure) => emit(
+        state.copyWith(
+          aiLoading: false,
+          aiConsent: false,
+          aiMessage: failure.message,
+        ),
+      ),
+      (suggestion) {
+        // V1 is already deployed: only infer from its factual draft, never its
+        // questions, uncertainty notes, or a price mentioned by the model.
+        final type = ApplianceType.values
+            .where((t) => t.categorySlug == suggestion.categorySlug)
+            .firstOrNull;
+        final legacyScope =
+            !suggestion.hasRepairScopeAssessment &&
+                suggestion.confidence != AiConfidence.low &&
+                type != null
+            ? matchRepairScope(
+                '${suggestion.title}. ${suggestion.description}',
+                applianceType: type == ApplianceType.airConditioner
+                    ? type
+                    : state.selectedAppliance?.type,
+              )
+            : null;
+        final claimed = suggestion.repairScope ?? legacyScope;
+        final scope =
+            suggestion.confidence != AiConfidence.low &&
+                claimed?.applianceType == type
+            ? claimed
+            : null;
+        emit(
+          state.copyWith(
+            aiLoading: false,
+            aiSuggestion: suggestion,
+            photoAssessment:
+                suggestion.hasRepairScopeAssessment || scope != null
+                ? (scope: scope)
+                : null,
+          ),
+        );
+      },
+    );
+  }
+
+  void dismissAiSuggestion() {
+    if (isClosed || !state.canEdit) return;
+    _aiGeneration++;
+    emit(
+      state.copyWith(
+        aiLoading: false,
+        aiSuggestion: null,
+        photoAssessment: null,
+        aiConsent: false,
+        aiMessage: null,
+      ),
+    );
+  }
+
+  void applyAiSuggestion() {
+    final suggestion = state.aiSuggestion;
+    if (!state.canEdit || state.aiLoading || suggestion == null) return;
+    final category = state.categories
+        .where((c) => c.isActive && c.slug == suggestion.categorySlug)
+        .firstOrNull;
+    final clearAppliance =
+        category != null &&
+        state.draft.applianceId != null &&
+        (state.selectedAppliance == null ||
+            state.categoryForAppliance(state.selectedAppliance!) !=
+                category.id);
+    _aiGeneration++;
+    emit(
+      state.copyWith(
+        draft: state.draft.copyWith(
+          title: suggestion.title,
+          description: suggestion.description,
+          categoryId: category?.id,
+          clearAppliance: clearAppliance,
+          consent: false,
+        ),
+        isDirty: true,
+        aiSuggestion: null,
+        photoAssessment: state.photoAssessment,
+        aiLoading: false,
+        aiConsent: false,
+        aiMessage: 'ai.applied',
+        aiAppliedRevision: state.aiAppliedRevision + 1,
+        applianceMessage: clearAppliance ? 'requests.appliance_cleared' : null,
+      ),
+    );
+  }
+
+  Future<void> previewEstimate() async {
+    _estimateDebounce?.cancel();
+    final input = state.estimateInput;
+    if (isClosed ||
+        _session?.active == false ||
+        !state._canPrice ||
+        state.estimateLoading ||
+        input == null ||
+        !input.valid ||
+        state.estimate?.input == input ||
+        _maintenance == null) {
+      return;
+    }
+    final revision = state.estimateRevision;
+    emit(
+      state.copyWith(
+        estimateLoading: true,
+        estimate: null,
+        estimateMessage: null,
+        errorMessage: state.errorMessage,
+        locationMessage: state.locationMessage,
+      ),
+    );
+    final result = await _maintenance.previewEstimate(input, userId: _userId);
+    if (isClosed ||
+        _session?.active == false ||
+        state.estimateRevision != revision ||
+        !state._canPrice ||
+        state.estimateInput != input) {
+      return;
+    }
+    result.fold(
+      (failure) => emit(
+        state.copyWith(
+          estimateLoading: false,
+          estimateMessage: failure.message,
+          errorMessage: state.errorMessage,
+          locationMessage: state.locationMessage,
+        ),
+      ),
+      (value) => emit(
+        state.copyWith(
+          estimateLoading: false,
+          estimate: value.input == input ? value : null,
+          errorMessage: state.errorMessage,
+          locationMessage: state.locationMessage,
+          estimateMessage: value.input == input
+              ? null
+              : 'maintenance.errors.invalid',
+        ),
+      ),
+    );
+  }
 
   Future<void> load() async {
     if (isClosed || _session?.active == false || !state.canEdit) return;
@@ -485,7 +928,7 @@ class ServiceRequestFormCubit extends Cubit<ServiceRequestFormState> {
 
   void previousStep() {
     if (!state.canEdit || state.step == 0) return;
-    emit(state.copyWith(step: state.step - 1));
+    emit(state.copyWith(step: state.step - 1, aiLoading: false));
   }
 
   void nextStep() {
@@ -496,7 +939,7 @@ class ServiceRequestFormCubit extends Cubit<ServiceRequestFormState> {
       return;
     }
     _initialApplianceId = null;
-    emit(state.copyWith(step: state.step + 1));
+    emit(state.copyWith(step: state.step + 1, aiLoading: false));
   }
 
   Future<void> pickPhoto() async {
@@ -560,7 +1003,14 @@ class ServiceRequestFormCubit extends Cubit<ServiceRequestFormState> {
       }
     }
     // An ambiguous result retries this exact frozen draft, even if time has passed.
-    emit(state.copyWith(operation: RequestFormOperation.submitting));
+    emit(
+      state.copyWith(
+        operation: RequestFormOperation.submitting,
+        aiLoading: false,
+        aiSuggestion: null,
+        aiConsent: false,
+      ),
+    );
     final Either<Failure, ServiceRequest> result;
     if (state.saved == null) {
       result = await _repository.submitRequest(state.draft, userId: _userId);
@@ -667,6 +1117,8 @@ class ServiceRequestFormCubit extends Cubit<ServiceRequestFormState> {
   @override
   Future<void> close() async {
     _locationGeneration++;
+    _aiGeneration++;
+    _estimateDebounce?.cancel();
     await _session?.close();
     await super.close();
   }

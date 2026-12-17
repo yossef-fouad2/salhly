@@ -1,6 +1,7 @@
 import 'package:salahly/src/imports/imports.dart';
 
 import 'bloc/session_bloc.dart';
+import 'widgets/auth_controls.dart';
 import 'widgets/auth_layout.dart';
 
 class SessionGatePage extends StatelessWidget {
@@ -15,69 +16,57 @@ class SessionGatePage extends StatelessWidget {
       subtitle:
           (failed ? 'auth.session_failed_subtitle' : 'auth.session_subtitle')
               .tr(),
-      child: AppCard(
-        padding: EdgeInsets.all(AppSpacing.lg),
-        child: failed
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.cloud_off_outlined,
-                    color: context.colors.error,
-                    size: 32,
-                  ),
-                  SizedBox(height: AppSpacing.md),
-                  Text(
-                    'common.error'.tr(),
-                    style: context.textTheme.titleLarge,
-                  ),
-                  SizedBox(height: AppSpacing.sm),
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      (session.errorMessage ?? 'errors.unexpected').tr(),
-                      style: context.textTheme.bodyMedium?.copyWith(
-                        color: context.colors.onSurfaceVariant,
+      child: failed
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AuthGroup(
+                  children: [
+                    Semantics(
+                      liveRegion: true,
+                      child: ListTile(
+                        leading: Icon(
+                          CupertinoIcons.exclamationmark_circle,
+                          color: context.colors.error,
+                        ),
+                        title: Text('common.error'.tr()),
+                        subtitle: Text(
+                          (session.errorMessage ?? 'errors.unexpected').tr(),
+                        ),
                       ),
                     ),
+                  ],
+                ),
+                SizedBox(height: AppSpacing.lg),
+                AuthPrimaryButton(
+                  label: 'common.retry'.tr(),
+                  isLoading: session.isLoading,
+                  onPressed: () => context.read<SessionBloc>().add(
+                    const SessionCheckRequested(),
                   ),
-                  SizedBox(height: AppSpacing.lg),
-                  AppButton(
-                    label: 'common.retry'.tr(),
-                    isFullWidth: true,
-                    height: ButtonSize.large,
-                    isLoading: session.isLoading,
-                    onPressed: () => context.read<SessionBloc>().add(
-                      const SessionCheckRequested(),
-                    ),
+                ),
+                SizedBox(height: AppSpacing.sm),
+                TextButton(
+                  onPressed: session.isLoading
+                      ? null
+                      : () => context.read<SessionBloc>().add(
+                          const SessionLogoutRequested(),
+                        ),
+                  child: Text('profile.sign_out'.tr()),
+                ),
+              ],
+            )
+          : AuthGroup(
+              children: [
+                ListTile(
+                  leading: CupertinoActivityIndicator(
+                    animating: !MediaQuery.disableAnimationsOf(context),
                   ),
-                  SizedBox(height: AppSpacing.sm),
-                  AppButton(
-                    label: 'profile.sign_out'.tr(),
-                    variant: ButtonVariant.ghost,
-                    isLoading: session.isLoading,
-                    onPressed: () => context.read<SessionBloc>().add(
-                      const SessionLogoutRequested(),
-                    ),
-                  ),
-                ],
-              )
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircularProgressIndicator(
-                    semanticsLabel: 'common.loading'.tr(),
-                    strokeWidth: 2,
-                  ),
-                  SizedBox(height: AppSpacing.md),
-                  Text(
-                    'common.loading'.tr(),
-                    style: context.textTheme.bodyMedium,
-                  ),
-                ],
-              ),
-      ),
+                  title: Text('common.loading'.tr()),
+                ),
+              ],
+            ),
     );
   }
 }

@@ -11,6 +11,7 @@ import '../shared/motion/app_motion.dart';
 import '../shared/widgets/app_empty_state.dart';
 import '../theme/app_curves.dart';
 import '../theme/app_durations.dart';
+import '../theme/auth_theme.dart';
 import '../ui/auth/bloc/auth_bloc.dart';
 import '../ui/appliances/customer_appliances_page.dart';
 import '../ui/auth/bloc/session_bloc.dart';
@@ -38,6 +39,8 @@ import '../ui/requests/service_request_form_page.dart';
 import '../ui/requests/service_request_history_page.dart';
 import '../ui/requests/service_request_detail_page.dart';
 import '../ui/shell/app_shell.dart';
+import '../ui/security/security_alert_detail_page.dart';
+import '../ui/security/security_guard_page.dart';
 import '../ui/shell/animated_branch_container.dart';
 import 'app_routes.dart';
 import 'global_navigator.dart';
@@ -62,6 +65,11 @@ String? redirectForSession(SessionState session, String location) {
           ? null
           : AppRoutes.resetPassword;
     case SessionStatus.authenticated:
+      if ((location == AppRoutes.secureGuard ||
+              location.startsWith('${AppRoutes.secureGuard}/')) &&
+          session.user?.isSecurityAdmin != true) {
+        return AppRoutes.home;
+      }
       if ((location == AppRoutes.providerOnboarding ||
               location.startsWith('/provider/')) &&
           session.user?.role != UserRole.provider) {
@@ -93,13 +101,16 @@ class AppRouter {
         GoRoute(
           path: AppRoutes.splash,
           name: AppRouteNames.splash,
-          builder: (_, _) => const SessionGatePage(),
+          builder: (_, _) => const AuthTheme(child: SessionGatePage()),
         ),
         GoRoute(
           path: AppRoutes.onboarding,
           name: AppRouteNames.onboarding,
-          pageBuilder: (context, state) =>
-              _motionPage(context, state, const OnboardingPage()),
+          pageBuilder: (context, state) => _motionPage(
+            context,
+            state,
+            const AuthTheme(child: OnboardingPage()),
+          ),
         ),
         GoRoute(
           path: AppRoutes.login,
@@ -363,6 +374,28 @@ class AppRouter {
             ),
           ),
         ),
+        GoRoute(
+          path: AppRoutes.secureGuard,
+          name: AppRouteNames.secureGuard,
+          pageBuilder: (context, state) => _motionPage(
+            context,
+            state,
+            const SecurityGuardPage(),
+            pageKey: ValueKey('secureguard-${session.state.user?.id}'),
+          ),
+        ),
+        GoRoute(
+          path: AppRoutes.securityAlertDetail,
+          name: AppRouteNames.securityAlertDetail,
+          pageBuilder: (context, state) => _motionPage(
+            context,
+            state,
+            SecurityAlertDetailPage(alertId: state.pathParameters['alertId']!),
+            pageKey: ValueKey(
+              'secureguard-alert-${state.pathParameters['alertId']}',
+            ),
+          ),
+        ),
         StatefulShellRoute(
           navigatorContainerBuilder: (_, navigationShell, children) =>
               AnimatedBranchContainer(
@@ -426,7 +459,7 @@ class AppRouter {
     state,
     BlocProvider(
       create: (context) => AuthBloc(repository: context.read<AuthRepository>()),
-      child: child,
+      child: AuthTheme(child: child),
     ),
   );
 

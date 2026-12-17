@@ -8,22 +8,68 @@ import 'demo_marketplace_store.dart';
 
 /// Local development only. Accounts and passwords disappear on app restart.
 class DemoAuthRepository implements AuthRepository {
-  DemoAuthRepository() {
-    for (final role in UserRole.values) {
-      final email = role == UserRole.customer ? customerEmail : providerEmail;
-      _accounts[email] = _DemoAccount(
-        user: AppUser(
-          id: role == UserRole.customer
-              ? DemoMarketplaceStore.sampleCustomerId
-              : 'demo-provider',
-          email: email,
-          name: role == UserRole.customer ? 'Demo Customer' : 'Demo Provider',
-          role: role,
-        ),
-        password: demoPassword,
-        confirmed: true,
-      );
-    }
+  DemoAuthRepository({Map<String, String> environment = const {}}) {
+    final customerLogin = _setting(
+      environment,
+      'DEMO_CUSTOMER_EMAIL',
+      customerEmail,
+    ).toLowerCase();
+    final customerPassword = _setting(
+      environment,
+      'DEMO_CUSTOMER_PASSWORD',
+      demoPassword,
+    );
+    final providerLogin = _setting(
+      environment,
+      'DEMO_PROVIDER_EMAIL',
+      providerEmail,
+    ).toLowerCase();
+    final providerPassword = _setting(
+      environment,
+      'DEMO_PROVIDER_PASSWORD',
+      demoPassword,
+    );
+    final adminLogin = _setting(
+      environment,
+      'DEMO_SECURITY_ADMIN_EMAIL',
+      securityAdminEmail,
+    ).toLowerCase();
+    final adminPassword = _setting(
+      environment,
+      'DEMO_SECURITY_ADMIN_PASSWORD',
+      demoPassword,
+    );
+    _accounts[customerLogin] = _DemoAccount(
+      user: AppUser(
+        id: DemoMarketplaceStore.sampleCustomerId,
+        email: customerLogin,
+        name: 'Demo Customer',
+        role: UserRole.customer,
+      ),
+      password: customerPassword,
+      confirmed: true,
+    );
+    _accounts[providerLogin] = _DemoAccount(
+      user: AppUser(
+        id: 'demo-provider',
+        email: providerLogin,
+        name: 'Demo Provider',
+        role: UserRole.provider,
+      ),
+      password: providerPassword,
+      confirmed: true,
+    );
+    _accounts[adminLogin] = _DemoAccount(
+      user: AppUser(
+        id: securityAdminId,
+        email: adminLogin,
+        name: 'Demo Security Admin',
+        role: UserRole.customer,
+        isSecurityAdmin: true,
+      ),
+      password: adminPassword,
+      confirmed: true,
+    );
     _accounts[marketplaceProviderEmail] = _DemoAccount(
       user: const AppUser(
         id: DemoMarketplaceStore.sampleProviderId,
@@ -31,7 +77,7 @@ class DemoAuthRepository implements AuthRepository {
         name: 'Sample Marketplace Provider',
         role: UserRole.provider,
       ),
-      password: demoPassword,
+      password: providerPassword,
       confirmed: true,
     );
     for (final provider in DemoMarketplaceStore.maintenanceProviders) {
@@ -42,7 +88,7 @@ class DemoAuthRepository implements AuthRepository {
           name: provider.name,
           role: UserRole.provider,
         ),
-        password: demoPassword,
+        password: providerPassword,
         confirmed: true,
       );
     }
@@ -50,9 +96,20 @@ class DemoAuthRepository implements AuthRepository {
 
   static const customerEmail = 'customer@salahly.demo';
   static const providerEmail = 'provider@salahly.demo';
+  static const securityAdminEmail = 'security-admin@salahly.demo';
+  static const securityAdminId = 'demo-security-admin';
   static const marketplaceProviderEmail = 'marketplace-provider@salahly.demo';
   static const demoPassword = 'Salahly123!';
   static const demoCode = '123456';
+
+  static String _setting(
+    Map<String, String> environment,
+    String key,
+    String fallback,
+  ) {
+    final value = environment[key]?.trim();
+    return value == null || value.isEmpty ? fallback : value;
+  }
 
   final _changes = StreamController<AuthSession>.broadcast();
   final _accounts = <String, _DemoAccount>{};

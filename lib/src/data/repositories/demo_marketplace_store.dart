@@ -2,6 +2,7 @@ import '../models/marketplace.dart';
 import '../models/maintenance.dart';
 import '../models/matching.dart';
 import '../models/provider_profile.dart';
+import '../models/provider_avatar.dart';
 import '../models/service_request.dart';
 import '../models/user_model.dart';
 import 'catalog_repository.dart';
@@ -115,6 +116,8 @@ class DemoMarketplaceStore {
   final listings = <String, MarketplaceListing>{};
   final quotes = <String, ProviderQuote>{};
   final jobs = <String, ServiceJob>{};
+  final reviews = <String, int>{};
+  final avatars = <String, ProviderAvatar>{};
   final _capacity = <String, DemoProviderCapacityClaim>{};
   final _jobClaimTokens = <String, String>{};
   final _lastReleasedAt = <String, DateTime>{};

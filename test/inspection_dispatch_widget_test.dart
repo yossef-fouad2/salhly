@@ -70,6 +70,7 @@ InspectionRequest _request(InspectionRequestStatus status) => InspectionRequest(
 
 InspectionOffer _offer({
   InspectionOfferStatus status = InspectionOfferStatus.reserved,
+  double distanceKm = 1.2,
 }) => InspectionOffer(
   id: _offerId,
   requestId: _requestId,
@@ -81,7 +82,7 @@ InspectionOffer _offer({
   status: status,
   wave: 1,
   fee: _fee,
-  distanceKm: 1.2,
+  distanceKm: distanceKm,
   expiresAt: _now.add(const Duration(seconds: 30)),
   reservationUntil: status == InspectionOfferStatus.pending
       ? null
@@ -423,13 +424,13 @@ Future<({DemoAuthRepository auth, _UiDispatch repository})> _pump(
   return (auth: auth, repository: repository);
 }
 
-Future<InspectionDispatchCubit> _pumpReal(WidgetTester tester) async {
+Future<InspectionDispatchCubit> _pumpReal(
+  WidgetTester tester, {
+  String email = DemoAuthRepository.customerEmail,
+}) async {
   _realRepositories = true;
   final auth = DemoAuthRepository();
-  await auth.login(
-    email: DemoAuthRepository.customerEmail,
-    password: DemoAuthRepository.demoPassword,
-  );
+  await auth.login(email: email, password: DemoAuthRepository.demoPassword);
   await tester.pumpWidget(
     EasyLocalization(
       supportedLocales: const [Locale('en'), Locale('ar')],
@@ -830,27 +831,273 @@ void main() {
     expect(find.text('dispatch.stale_presence'.tr()), findsOneWidget);
   });
 
-  testWidgets('incoming offers do not expose private description or address', (
-    tester,
-  ) async {
-    await _pump(
-      tester,
-      provider: true,
-      snapshot: InspectionDispatchState(
+  group('technician offer history', () {
+    InspectionOffer row(
+      InspectionOfferStatus status, {
+      int daysAgo = 0,
+      String provider = 'demo-provider',
+      String? requestId,
+    }) {
+      final source = _offer(status: status);
+      final age = Duration(days: daysAgo);
+      final suffix = status.index.toString().padLeft(12, '0');
+      final updated = status == InspectionOfferStatus.expired
+          ? source.reservationUntil ?? source.expiresAt
+          : source.updatedAt;
+      return InspectionOffer.fromJson({
+        ...source.toJson(),
+        'id': '44444444-4444-4444-8444-$suffix',
+        'request_id': requestId ?? '33333333-3333-4333-8333-$suffix',
+        'provider_id': provider,
+        'summary': 'Shared inspection summary for ${status.wireName}.',
+        'created_at': source.createdAt.subtract(age).toIso8601String(),
+        'updated_at': updated.subtract(age).toIso8601String(),
+        'expires_at': source.expiresAt.subtract(age).toIso8601String(),
+        'reservation_until': source.reservationUntil
+            ?.subtract(age)
+            .toIso8601String(),
+      });
+    }
+
+    Finder card(InspectionOffer offer) => _key('dispatch-offer-${offer.id}');
+
+    testWidgets('keeps live offers and visits first', (tester) async {
+      final pending = row(InspectionOfferStatus.pending);
+      final reserved = row(InspectionOfferStatus.reserved);
+      final expired = row(InspectionOfferStatus.expired, daysAgo: 1);
+      final accepted = row(InspectionOfferStatus.accepted, daysAgo: 2);
+      final declined = row(InspectionOfferStatus.declined, daysAgo: 3);
+      final lost = row(InspectionOfferStatus.lost, daysAgo: 3);
+      final visit = InspectionVisit(
+        id: _visitId,
+        requestId: accepted.requestId,
+        offerId: accepted.id,
+        providerId: accepted.providerId,
+        providerName: accepted.providerName,
+        customerId: 'demo-customer',
+        status: InspectionVisitStatus.confirmed,
+        fee: accepted.fee,
+        claimToken: _claimId,
+        city: accepted.city,
+        address: 'Private confirmed visit address',
+        description: 'Private confirmed visit details',
+        createdAt: accepted.updatedAt,
+        updatedAt: accepted.updatedAt,
+      );
+      await _pump(
+        tester,
+        provider: true,
+        snapshot: InspectionDispatchState(
+          serverTime: _now,
+          offers: [declined, pending, lost, accepted, reserved, expired],
+          visits: [visit],
+        ),
+      );
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      var previousTop = double.negativeInfinity;
+      Future<void> expectNext(Finder finder) async {
+        await _visible(tester, finder);
+        final top = scroll.position.pixels + tester.getTopLeft(finder).dy;
+        expect(top, greaterThan(previousTop), reason: finder.toString());
+        previousTop = top;
+      }
+
+      for (final offer in [pending, reserved]) {
+        await expectNext(card(offer));
+        final respond = _key('dispatch-respond-${offer.id}');
+        if (offer == pending) {
+          expect(tester.widget<AppButton>(respond).onPressed, isNotNull);
+        } else {
+          expect(respond, findsNothing);
+          expect(find.text('dispatch.waiting_customer'.tr()), findsOneWidget);
+        }
+        final reject = _key('dispatch-reject-${offer.id}');
+        expect(tester.widget<TextButton>(reject).onPressed, isNotNull);
+      }
+      await expectNext(_key('dispatch-visit-$_visitId'));
+      expect(find.text(visit.address!), findsOneWidget);
+      expect(find.text(visit.description!), findsOneWidget);
+      expect(find.text('dispatch.cancel'.tr()), findsOneWidget);
+
+      await expectNext(find.text('dispatch.offer_history'.tr()));
+      final money = NumberFormat.currency(locale: 'en', name: 'EGP');
+      final sent = DateFormat.yMMMd('en').add_jm();
+      for (final offer in [expired, accepted, lost, declined]) {
+        await expectNext(card(offer));
+        final details = tester.widgetList<Text>(
+          find.descendant(of: card(offer), matching: find.byType(Text)),
+        );
+        final amount = money.format(offer.fee.feeMinor / 100);
+        final date = sent.format(offer.createdAt.toLocal());
+        expect(
+          details.map((text) => text.data),
+          unorderedEquals([
+            offer.type.labelKey.tr(),
+            'dispatch.distance_short'.tr(namedArgs: {'distance': '1.2'}),
+            offer.summary,
+            offer.city,
+            'dispatch.status.${offer.status.wireName}'.tr(),
+            'dispatch.offer_fee'.tr(namedArgs: {'amount': amount}),
+            'dispatch.offered_at'.tr(namedArgs: {'date': date}),
+          ]),
+        );
+        expect(
+          find.descendant(
+            of: card(offer),
+            matching: find.bySubtype<ButtonStyleButton>(),
+          ),
+          findsNothing,
+        );
+      }
+    });
+
+    testWidgets('keeps expired and accepted offers', (tester) async {
+      final expired = row(InspectionOfferStatus.expired, daysAgo: 1);
+      final accepted = row(InspectionOfferStatus.accepted);
+      final snapshot = InspectionDispatchState(
         serverTime: _now,
-        offers: [_offer(status: InspectionOfferStatus.pending)],
-      ),
-    );
-    await _visible(tester, _key('dispatch-respond-$_offerId'));
-    expect(
-      find.text(_request(InspectionRequestStatus.searching).address),
-      findsNothing,
-    );
-    expect(
-      find.text(_request(InspectionRequestStatus.searching).description),
-      findsNothing,
-    );
+        offers: [expired, accepted],
+      );
+      final app = await _pump(
+        tester,
+        provider: true,
+        locale: const Locale('ar'),
+        size: const Size(320, 700),
+        scale: 2,
+        brightness: Brightness.dark,
+        snapshot: snapshot,
+      );
+      Future<void> openRequest(String id) async {
+        await tester.binding.handlePushRoute(
+          '${AppRoutes.inspectionDispatch}?requestId=$id',
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await openRequest(expired.requestId);
+      final cubit = _cubit(tester);
+      expect(cubit.focusUnavailable, isFalse);
+      expect(cubit.offerHistory, [expired]);
+      await _visible(tester, card(expired));
+      expect(find.text('dispatch.status.expired'.tr()), findsOneWidget);
+      expect(find.text('dispatch.empty_offers'.tr()), findsNothing);
+      expect(card(accepted), findsNothing);
+
+      // A deadline refresh would replace the records with this empty snapshot.
+      app.repository.value = InspectionDispatchState(serverTime: _now);
+      await _tap(tester, _key('dispatch-show-all'));
+      await tester.pump(const Duration(minutes: 3));
+      expect(cubit.state.snapshot, same(snapshot));
+      expect(cubit.offerHistory, [accepted, expired]);
+      for (final offer in [accepted, expired]) {
+        await _visible(tester, card(offer));
+        expect(
+          find.text('dispatch.status.${offer.status.wireName}'.tr()),
+          findsOneWidget,
+        );
+      }
+      expect(app.repository.advances, 0);
+      expect(app.repository.availabilityReports, 0);
+      expect(tester.takeException(), isNull);
+
+      app.repository.value = snapshot;
+      await openRequest(_requestId);
+      expect(_cubit(tester).offerHistory, isEmpty);
+      await _visible(tester, find.text('dispatch.focus_unavailable'.tr()));
+      await _visible(tester, find.text('dispatch.empty_offers'.tr()));
+      expect(find.text('dispatch.offer_history'.tr()), findsNothing);
+    });
+
+    for (final provider in [false, true]) {
+      testWidgets('isolates history, provider=$provider', (tester) async {
+        final actor = provider ? 'demo-provider' : 'demo-customer';
+        final request = InspectionRequest.fromJson({
+          ..._request(InspectionRequestStatus.cancelled).toJson(),
+          'customer_id': actor,
+        });
+        final own = row(InspectionOfferStatus.accepted, provider: actor);
+        final other = row(
+          InspectionOfferStatus.declined,
+          provider: 'demo-other',
+          requestId: request.id,
+        );
+        await _pump(
+          tester,
+          provider: provider,
+          size: const Size(390, 2400),
+          snapshot: InspectionDispatchState(
+            serverTime: _now,
+            requests: [request],
+            offers: [other, own],
+          ),
+        );
+        expect(_cubit(tester).state.fresh, isTrue);
+        expect(_cubit(tester).offerHistory, provider ? [own] : isEmpty);
+        expect(card(other), findsNothing);
+        final visible = provider ? findsOneWidget : findsNothing;
+        expect(card(own), visible);
+        expect(find.text('dispatch.offer_history'.tr()), visible);
+      });
+    }
   });
+
+  for (final locale in [const Locale('en'), const Locale('ar')]) {
+    testWidgets(
+      'incoming offer shows straight-line distance in its header, not private details: $locale',
+      (tester) async {
+        final rtl = locale.languageCode == 'ar';
+        final offer = _offer(
+          status: InspectionOfferStatus.pending,
+          distanceKm: rtl ? 0 : 1.2,
+        );
+        await _pump(
+          tester,
+          provider: true,
+          locale: locale,
+          size: const Size(320, 700),
+          scale: 2,
+          brightness: rtl ? Brightness.dark : Brightness.light,
+          snapshot: InspectionDispatchState(serverTime: _now, offers: [offer]),
+        );
+        final card = _key('dispatch-offer-$_offerId');
+        await _visible(tester, card);
+        final args = {
+          'distance': NumberFormat.decimalPattern(locale.languageCode)
+              .format(offer.distanceKm),
+        };
+        final distance = find.descendant(
+          of: card,
+          matching: find.text('dispatch.distance_short'.tr(namedArgs: args)),
+        );
+        final category = find.descendant(
+          of: card,
+          matching: find.text(offer.type.labelKey.tr()),
+        );
+        expect(distance, findsOneWidget);
+        final d = tester.getRect(distance), c = tester.getRect(category);
+        expect(d.top, closeTo(c.top, 1));
+        expect(rtl ? d.right < c.left : d.left > c.right, isTrue);
+        final fullLabel = 'dispatch.distance'.tr(namedArgs: args);
+        expect(tester.widget<Text>(distance).semanticsLabel, fullLabel);
+        expect(find.text(fullLabel), findsNothing);
+        expect(
+          find.descendant(of: card, matching: find.text(offer.city)),
+          findsOneWidget,
+        );
+        expect(
+          find.text(_request(InspectionRequestStatus.searching).address),
+          findsNothing,
+        );
+        expect(
+          find.text(_request(InspectionRequestStatus.searching).description),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'confirmed provider sees approved visit details but no location point',
@@ -1061,17 +1308,26 @@ void main() {
     'real guided sample recovers from wave-one no match without booking',
     (tester) async {
       final cubit = await _pumpReal(tester);
+      final seeded = cubit.customerRequests.single;
+      final seededVisit = cubit.visitFor(seeded)!;
+      expect(seeded.status, InspectionRequestStatus.confirmed);
+      expect(seededVisit.providerId, 'demo-ac-two');
+      expect(_key('dispatch-visit-${seededVisit.id}'), findsOneWidget);
+      final seededOffer = cubit.state.snapshot!.offers.single;
       final appliance = cubit.state.appliances.firstWhere(
         (row) => row.type == ApplianceType.airConditioner,
       );
       await _fillDraft(tester, label: appliance.label);
+      final firstDraftId = cubit.state.draftId!;
       await _tap(tester, _key('dispatch-location-consent'));
       await _tap(tester, _key('dispatch-disclosure-consent'));
       await _tap(tester, _key('dispatch-submit'));
-      final failed = cubit.customerRequests.single;
+      final failed = cubit.customerRequests.singleWhere(
+        (request) => request.id == firstDraftId,
+      );
       expect(failed.status, InspectionRequestStatus.noMatch);
       expect(failed.wave, 1);
-      expect(cubit.state.snapshot!.offers, isEmpty);
+      expect(cubit.state.snapshot!.offers, [seededOffer]);
       await _fillDraft(tester, label: appliance.label);
       await _tap(tester, _key('dispatch-location-consent'));
       await _tap(tester, _key('dispatch-disclosure-consent'));
@@ -1079,11 +1335,8 @@ void main() {
       final current = cubit.customerRequests.first;
       expect(current.id, isNot(failed.id));
       expect(current.status, InspectionRequestStatus.awaitingFee);
-      expect(
-        cubit.customerRequests.last.status,
-        InspectionRequestStatus.noMatch,
-      );
-      expect(cubit.state.snapshot!.visits, isEmpty);
+      expect(cubit.customerRequests.skip(1), [failed, seeded]);
+      expect(cubit.state.snapshot!.visits, [seededVisit]);
       expect(
         tester
             .state<ScrollableState>(find.byType(Scrollable).first)
@@ -1097,9 +1350,12 @@ void main() {
       );
       await _tap(tester, _key('dispatch-approve-${current.id}'));
       await _tap(tester, _key('maintenance-confirm-accept'));
+      final visit = cubit.visitFor(current)!;
+      expect(visit.status, InspectionVisitStatus.confirmed);
+      expect(visit.providerId, 'demo-ac-one');
       expect(
-        cubit.state.snapshot!.visits.single.status,
-        InspectionVisitStatus.confirmed,
+        cubit.state.snapshot!.visits,
+        unorderedEquals([seededVisit, visit]),
       );
     },
   );
@@ -1110,34 +1366,58 @@ void main() {
       final cubit = await _pumpReal(tester);
       expect(cubit.isDemo, isTrue);
       expect(cubit.state.appliances, hasLength(4));
+      final seededVisit = cubit.state.snapshot!.visits.single;
       final appliance = cubit.state.appliances.firstWhere(
         (row) => row.type == ApplianceType.washingMachine,
       );
       await _fillDraft(tester, label: appliance.label);
+      final draftId = cubit.state.draftId!;
       await _tap(tester, _key('dispatch-enable-samples'));
       await _tap(tester, _key('maintenance-confirm-accept'));
       await _tap(tester, _key('dispatch-location-consent'));
       await _tap(tester, _key('dispatch-disclosure-consent'));
       await _tap(tester, _key('dispatch-submit'));
-      var request = cubit.state.snapshot!.requests.single;
+      InspectionRequest current() => cubit.customerRequests.singleWhere(
+        (request) => request.id == draftId,
+      );
+      var request = current();
       expect(request.status, InspectionRequestStatus.searching);
       await _tap(tester, _key('dispatch-simulate-${request.id}'));
-      request = cubit.state.snapshot!.requests.single;
+      request = current();
       expect(request.status, InspectionRequestStatus.awaitingFee);
-      expect(cubit.candidateFor(request)!.providerId, isNot('demo-washer-one'));
-      expect(cubit.state.snapshot!.visits, isEmpty);
+      expect(cubit.candidateFor(request)!.providerId, 'demo-washer-two');
+      expect(cubit.state.snapshot!.visits, [seededVisit]);
       await _tap(tester, _key('dispatch-approve-${request.id}'));
       await _tap(tester, _key('maintenance-confirm-accept'));
-      expect(
-        cubit.state.snapshot!.visits.single.status,
-        InspectionVisitStatus.confirmed,
-      );
+      expect(cubit.visitFor(request)!.status, InspectionVisitStatus.confirmed);
       await _tap(tester, _key('dispatch-cancel-${request.id}'));
       await _tap(tester, _key('maintenance-confirm-accept'));
+      final cancelled = cubit.visitFor(request)!;
+      expect(cancelled.status, InspectionVisitStatus.cancelled);
       expect(
-        cubit.state.snapshot!.visits.single.status,
-        InspectionVisitStatus.cancelled,
+        cubit.state.snapshot!.visits,
+        unorderedEquals([seededVisit, cancelled]),
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'AC Two can read the seeded visit and offer receipt while offline',
+    (tester) async {
+      final cubit = await _pumpReal(tester, email: 'ac2@salahly.demo');
+      final visit = cubit.providerVisits.single;
+      expect(visit.fee.isSample, isTrue);
+      expect(cubit.state.snapshot!.presence, isNull);
+      expect(cubit.incomingOffers, isEmpty);
+      await _visible(tester, _key('dispatch-visit-${visit.id}'));
+      expect(find.text(visit.address!), findsOneWidget);
+      await _tap(
+        tester,
+        find.byKey(PageStorageKey('dispatch-events-${visit.requestId}')),
+      );
+      expect(find.text('dispatch.event.offer_sent'.tr()), findsOneWidget);
+      expect(find.text('dispatch.event.visit_confirmed'.tr()), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

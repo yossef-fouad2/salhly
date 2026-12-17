@@ -9,9 +9,15 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fpdart/fpdart.dart';
 import 'package:salahly/src/app.dart';
+import 'package:salahly/src/data/models/grounded_estimate.dart';
+import 'package:salahly/src/data/models/maintenance.dart';
 import 'package:salahly/src/data/models/service_request.dart';
+import 'package:salahly/src/data/models/marketplace.dart';
 import 'package:salahly/src/data/models/user_model.dart';
+import 'package:salahly/src/data/repositories/demo_marketplace_store.dart';
 import 'package:salahly/src/data/repositories/demo_auth_repository.dart';
+import 'package:salahly/src/data/repositories/maintenance_repository.dart';
+import 'package:salahly/src/data/repositories/marketplace_repository.dart';
 import 'package:salahly/src/data/repositories/service_request_repository.dart';
 import 'package:salahly/src/routing/app_routes.dart';
 import 'package:salahly/src/services/request_photo_picker.dart';
@@ -24,11 +30,13 @@ import 'package:salahly/src/ui/requests/service_request_detail_page.dart';
 import 'package:salahly/src/ui/requests/service_request_form_cubit.dart';
 import 'package:salahly/src/ui/requests/service_request_form_page.dart';
 import 'package:salahly/src/ui/requests/service_request_history_page.dart';
+import 'package:salahly/src/ui/requests/service_request_history_cubit.dart';
 import 'package:salahly/src/ui/requests/service_request_location_step.dart';
 import 'package:salahly/src/ui/requests/service_request_problem_step.dart';
 import 'package:salahly/src/ui/requests/service_request_review_step.dart';
 import 'package:salahly/src/ui/marketplace/customer_quotes_page.dart';
-import 'package:go_router/go_router.dart';
+import 'package:salahly/src/ui/marketplace/job_detail_page.dart';
+import 'package:salahly/src/utils/failure.dart';
 import 'package:salahly/src/utils/typedefs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -58,7 +66,8 @@ class _Location extends RequestLocationService {
 }
 
 class _Repository extends ServiceRequestRepository {
-  _Repository(DemoAuthRepository auth) : super(authRepository: auth);
+  _Repository(DemoAuthRepository auth, {super.demoStore})
+    : super(authRepository: auth);
   int submissions = 0;
   int downloads = 0;
   int historyLoads = 0;
@@ -102,10 +111,30 @@ class _Repository extends ServiceRequestRepository {
   }
 }
 
+class _RetryRates extends MaintenanceRepository {
+  _RetryRates(DemoAuthRepository auth) : super(null, auth: auth);
+
+  final inputs = <EstimateInput>[];
+
+  @override
+  FutureEither<GroundedEstimate> previewEstimate(
+    EstimateInput input, {
+    required String userId,
+  }) {
+    inputs.add(input);
+    return inputs.length == 1
+        ? Future.value(
+            left(const ServerFailure('maintenance.errors.unavailable')),
+          )
+        : super.previewEstimate(input, userId: userId);
+  }
+}
+
 Future<DemoAuthRepository> _pumpApp(
   WidgetTester tester, {
   DemoAuthRepository? auth,
   _Repository? repository,
+  MaintenanceRepository? rates,
   String initialLocation = AppRoutes.createServiceRequest,
   UserRole role = UserRole.customer,
   Size size = const Size(390, 844),
@@ -145,6 +174,7 @@ Future<DemoAuthRepository> _pumpApp(
       child: StateWrapper(
         authRepository: authRepository,
         serviceRequestRepository: repository,
+        maintenanceRepository: rates,
         requestPhotoPicker: _Picker(),
         requestLocationService: locationService,
         child: App(initialLocation: initialLocation),
@@ -172,6 +202,15 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.tap(finder);
   await _settle(tester);
+}
+
+Future<void> _historyVisible(WidgetTester tester, Finder finder) async {
+  await tester.scrollUntilVisible(
+    finder,
+    200,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.pumpAndSettle();
 }
 
 Future<void> _enter(WidgetTester tester, String key, String value) async {
@@ -218,6 +257,410 @@ void _settledEntrance(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets('booked requests are labelled and softened but remain tappable', (
+    tester,
+  ) async {
+    final auth = DemoAuthRepository();
+    final store = DemoMarketplaceStore.prototype();
+    final repository = _Repository(auth, demoStore: store);
+    final booked = store.requests.values.firstWhere(
+      (request) => request.status == ServiceRequestStatus.assigned,
+    );
+    final job = store.jobs.values.singleWhere(
+      (job) => job.requestId == booked.id,
+    );
+    await _pumpApp(
+      tester,
+      auth: auth,
+      repository: repository,
+      initialLocation: AppRoutes.serviceRequests,
+    );
+    final card = _key('request-card-${booked.id}');
+    await _historyVisible(tester, card);
+    expect(tester.widget<Card>(card).color?.a, closeTo(0.65, 0.001));
+    final badge = tester.widget<Chip>(_key('request-status-${booked.id}'));
+    expect((badge.label as Text).data, 'Booked');
+    expect(badge.labelStyle?.color?.a, 1);
+    expect(
+      find.descendant(of: card, matching: find.text('Offers')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: card, matching: find.text('View request')),
+      findsOneWidget,
+    );
+    final hint = tester.widget<Text>(_key('request-booked-hint-${booked.id}'));
+    expect(hint.data, 'Booking status is in My bookings');
+    expect(hint.style?.color?.a, 1);
+    expect(
+      find.descendant(of: card, matching: find.byType(Opacity)),
+      findsNothing,
+    );
+    await _tap(tester, find.text(booked.title));
+    expect(find.byType(CustomerQuotesPage), findsOneWidget);
+    await _historyVisible(tester, _key('marketplace-open-assigned-job'));
+    await _tap(tester, _key('marketplace-open-assigned-job'));
+    expect(
+      tester.widget<JobDetailPage>(find.byType(JobDetailPage)).jobId,
+      job.id,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('accepting a real demo quote updates the badge after refresh', (
+    tester,
+  ) async {
+    final auth = DemoAuthRepository();
+    final store = DemoMarketplaceStore.prototype();
+    final repository = _Repository(auth, demoStore: store);
+    final quote = store.quotes.values.firstWhere(
+      (quote) =>
+          quote.status == QuoteStatus.pending &&
+          store.capacityFor(quote.providerId, DateTime.now()) == null &&
+          !store.hasPhysicalJob(quote.providerId),
+    );
+    await _pumpApp(
+      tester,
+      auth: auth,
+      repository: repository,
+      initialLocation: AppRoutes.serviceRequests,
+    );
+    final card = _key('request-card-${quote.requestId}');
+    await _historyVisible(tester, card);
+    expect(tester.widget<Card>(card).color, isNull);
+    expect(
+      find.descendant(of: card, matching: find.text('Offers')),
+      findsOneWidget,
+    );
+    final context = tester.element(find.byType(ServiceRequestHistoryPage));
+    final result = await context.read<MarketplaceRepository>().acceptQuote(
+      quote,
+      userId: DemoMarketplaceStore.sampleCustomerId,
+      consent: true,
+    );
+    result.fold((failure) => fail(failure.message), (job) {
+      expect(job.requestId, quote.requestId);
+      expect(job.status, JobStatus.selected);
+    });
+    await tester.element(card).read<ServiceRequestHistoryCubit>().refresh();
+    await _settle(tester);
+    final badge = tester.widget<Chip>(
+      _key('request-status-${quote.requestId}'),
+    );
+    expect((badge.label as Text).data, 'Booked');
+    expect(_key('request-booked-hint-${quote.requestId}'), findsOneWidget);
+    expect(tester.widget<Card>(card).color?.a, closeTo(0.65, 0.001));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final variant in [
+    (const Size(320, 640), const Locale('en'), Brightness.light, 2.0),
+    (const Size(320, 640), const Locale('ar'), Brightness.dark, 2.0),
+    (const Size(1200, 900), const Locale('en'), Brightness.light, 1.0),
+    (const Size(1200, 900), const Locale('ar'), Brightness.dark, 1.6),
+  ]) {
+    testWidgets('request state badges and booking hints fit $variant', (
+      tester,
+    ) async {
+      final auth = DemoAuthRepository();
+      final store = DemoMarketplaceStore.prototype();
+      final repository = _Repository(auth, demoStore: store);
+      await _pumpApp(
+        tester,
+        auth: auth,
+        repository: repository,
+        initialLocation: AppRoutes.serviceRequests,
+        size: variant.$1,
+        locale: variant.$2,
+        brightness: variant.$3,
+        textScale: variant.$4,
+      );
+      for (final request in store.requests.values) {
+        tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position
+            .jumpTo(0);
+        await tester.pumpAndSettle();
+        final card = _key('request-card-${request.id}');
+        await _historyVisible(tester, card);
+        final badge = tester.widget<Chip>(_key('request-status-${request.id}'));
+        final title = tester.widget<Text>(
+          find.descendant(of: card, matching: find.text(request.title)),
+        );
+        expect(title.style?.fontWeight, FontWeight.w600);
+        expect(title.style?.letterSpacing, 0);
+        expect(title.textDirection, TextDirection.ltr);
+        expect(
+          title.textAlign,
+          variant.$2.languageCode == 'ar' ? TextAlign.end : TextAlign.start,
+        );
+        expect(badge.labelStyle?.fontSize, greaterThanOrEqualTo(13));
+        expect(badge.labelStyle?.letterSpacing, 0);
+        expect(
+          badge.backgroundColor,
+          Theme.of(tester.element(card)).colorScheme.surfaceContainerLow,
+        );
+        if (request.status == ServiceRequestStatus.assigned) {
+          expect(
+            (badge.label as Text).data,
+            variant.$2.languageCode == 'ar' ? 'تم الحجز' : 'Booked',
+          );
+          expect(_key('request-booked-hint-${request.id}'), findsOneWidget);
+        } else {
+          expect(_key('request-booked-hint-${request.id}'), findsNothing);
+        }
+        expect(
+          tester.widget<Card>(card).color?.a,
+          request.status == ServiceRequestStatus.open
+              ? isNull
+              : closeTo(0.65, 0.001),
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
+  testWidgets(
+    'Arabic repair titles keep their direction without reversing Latin model names',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final store = DemoMarketplaceStore.prototype();
+      final request = store.requests.values.first;
+      const title = 'غسالة Samsung لا تصرّف الماء';
+      store.requests[request.id] = ServiceRequest.fromJson({
+        ...request.toJson(),
+        'title': title,
+      });
+      await _pumpApp(
+        tester,
+        auth: auth,
+        repository: _Repository(auth, demoStore: store),
+        initialLocation: AppRoutes.serviceRequests,
+        size: const Size(320, 640),
+        locale: const Locale('ar'),
+        textScale: 2,
+      );
+      final card = _key('request-card-${request.id}');
+      await _historyVisible(tester, card);
+      final text = tester.widget<Text>(find.text(title));
+      expect(text.textDirection, TextDirection.rtl);
+      expect(text.textAlign, TextAlign.start);
+      expect(text.style?.letterSpacing, 0);
+      expect(text.style?.height, greaterThanOrEqualTo(1.4));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final locale in [const Locale('en'), const Locale('ar')]) {
+    testWidgets(
+      'automatic estimate across the form in narrow large-text ${locale.languageCode}',
+      (tester) async {
+        await _pumpApp(
+          tester,
+          locale: locale,
+          size: const Size(320, 844),
+          brightness: Brightness.dark,
+          textScale: 2,
+        );
+        final panel = _key('request-estimate-panel');
+        final average = _key('estimate-average');
+        final isArabic = locale.languageCode == 'ar';
+        final symptoms = isArabic
+            ? 'الغسالة لا تصرف الماء بعد الغسيل.'
+            : "My washing machine won't drain the water.";
+        await _tap(tester, _key('request-category-demo-plumbing'));
+        await _enter(
+          tester,
+          'request-title',
+          isArabic ? 'مشكلة في الغسالة' : 'Laundry problem',
+        );
+        await _enter(tester, 'request-description', 'Washer');
+        expect(panel, findsNothing);
+        await _enter(tester, 'request-description', symptoms);
+        expect(panel, findsOneWidget);
+        expect(find.text('estimates.need_city'.tr()), findsOneWidget);
+        expect(find.text('estimates.text_match'.tr()), findsOneWidget);
+        expect(find.text('estimates.category_mismatch'.tr()), findsOneWidget);
+        expect(average, findsNothing);
+        expect(_key('estimate-preview'), findsNothing);
+        expect(
+          find.descendant(of: panel, matching: find.byType(CheckboxListTile)),
+          findsNothing,
+        );
+        await _next(tester);
+        expect(panel, findsNothing);
+        await _location(tester);
+        await _settle(tester);
+        expect(panel, findsOneWidget);
+        expect(average, findsOneWidget);
+        final decimal = NumberFormat('#,##0.00', locale.toString());
+        expect(
+          Directionality.of(tester.element(panel)),
+          isArabic ? TextDirection.rtl : TextDirection.ltr,
+        );
+        expect(
+          tester.widget<Text>(average).data,
+          contains(isArabic ? 'جنيه مصري' : 'EGP'),
+        );
+        expect(
+          tester.widget<Text>(average).data,
+          'estimates.average'.tr(namedArgs: {'amount': decimal.format(362.5)}),
+        );
+        expect(
+          find.text(
+            'estimates.range'.tr(
+              namedArgs: {
+                'min': decimal.format(250),
+                'max': decimal.format(475),
+              },
+            ),
+          ),
+          findsOneWidget,
+        );
+        final material = MaterialLocalizations.of(tester.element(panel));
+        expect(
+          find.text(
+            'estimates.providers'.tr(
+              namedArgs: {'count': material.formatDecimal(2)},
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            'estimates.scope_city'.tr(
+              namedArgs: {
+                'scope': RepairScope.washingMachineDrainService.labelKey.tr(),
+                'city': 'Cairo',
+              },
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('estimates.method'.tr()), findsOneWidget);
+        expect(find.text('estimates.limit'.tr()), findsOneWidget);
+        expect(find.text('estimates.sample'.tr()), findsOneWidget);
+        expect(_key('estimate-retry'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await _next(tester);
+        expect(panel, findsOneWidget);
+        expect(average, findsOneWidget);
+        final cubit = tester
+            .element(find.byType(ServiceRequestReviewStep))
+            .read<ServiceRequestFormCubit>();
+        expect(cubit.state.draft.applianceId, isNull);
+        expect(cubit.state.draft.categoryId, 'demo-plumbing');
+        expect(cubit.state.draft.description, symptoms);
+        expect(cubit.state.estimate?.sources, hasLength(2));
+        final source = cubit.state.estimate!.sources.first;
+        expect(find.textContaining(source.version.id), findsNothing);
+        await _tap(tester, _key('estimate-terms'));
+        expect(find.textContaining(source.version.id), findsOneWidget);
+        expect(find.text(source.providerName), findsOneWidget);
+        expect(
+          find.text(
+            'estimates.fee'.tr(namedArgs: {'amount': decimal.format(200)}),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('estimates.privacy'.tr()), findsOneWidget);
+        expect(find.textContaining(source.version.exclusions), findsWidgets);
+        final footer = find
+            .ancestor(of: _key('request-next'), matching: find.byType(Row))
+            .first;
+        await _tap(
+          tester,
+          find.descendant(
+            of: footer,
+            matching: find.byTooltip('requests.back'.tr()),
+          ),
+        );
+        await _enter(tester, 'request-city', 'Giza');
+        expect(average, findsNothing);
+        await _settle(tester);
+        expect(
+          cubit.state.estimateScope,
+          RepairScope.washingMachineDrainService,
+        );
+        expect(find.text('estimates.unavailable'.tr()), findsOneWidget);
+        expect(_key('estimate-retry'), findsNothing);
+        await _next(tester);
+        expect(cubit.state.draft.consent, isFalse);
+        await _consent(tester);
+        await _next(tester);
+        expect(find.byType(CustomerQuotesPage), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+  testWidgets('unsupported work has no price menu and still posts', (
+    tester,
+  ) async {
+    final auth = DemoAuthRepository();
+    final repository = _Repository(auth);
+    await _pumpApp(tester, auth: auth, repository: repository);
+    await _tap(tester, _key('request-category-demo-air-conditioning'));
+    await _enter(tester, 'request-title', 'Intermittent noise');
+    await _enter(
+      tester,
+      'request-description',
+      'There is an intermittent noise in the living room.',
+    );
+    expect(find.text('estimates.no_match'.tr()), findsOneWidget);
+    expect(_key('estimate-average'), findsNothing);
+    expect(_key('estimate-terms'), findsNothing);
+    expect(_key('estimate-retry'), findsNothing);
+    expect(
+      find.descendant(
+        of: _key('request-estimate-panel'),
+        matching: find.byType(ButtonStyleButton),
+      ),
+      findsNothing,
+    );
+    await _next(tester);
+    await _location(tester);
+    await _next(tester);
+    final cubit = tester
+        .element(find.byType(ServiceRequestReviewStep))
+        .read<ServiceRequestFormCubit>();
+    expect(cubit.state.estimateScope, isNull);
+    await _consent(tester);
+    await _next(tester);
+    expect(repository.submissions, 1);
+    final request = repository.demoStore.requests.values.single;
+    expect(
+      repository.demoStore.listings[request.id]?.summary,
+      request.description,
+    );
+    expect(find.byType(CustomerQuotesPage), findsOneWidget);
+  });
+  testWidgets('price lookup retries only on an explicit tap after an error', (
+    tester,
+  ) async {
+    final auth = DemoAuthRepository();
+    final rates = _RetryRates(auth);
+    await _pumpApp(tester, auth: auth, rates: rates);
+    await _tap(tester, _key('request-category-demo-appliance-repair'));
+    await _enter(tester, 'request-title', 'Laundry problem');
+    await _enter(
+      tester,
+      'request-description',
+      "My washing machine won't drain the water.",
+    );
+    await _next(tester);
+    await _location(tester);
+    await _settle(tester);
+    expect(rates.inputs, hasLength(1));
+    expect(_key('estimate-average'), findsNothing);
+    expect(_key('estimate-retry'), findsOneWidget);
+    await _next(tester);
+    expect(find.byType(ServiceRequestReviewStep), findsOneWidget);
+    expect(rates.inputs, hasLength(1));
+    await _tap(tester, _key('estimate-retry'));
+    expect(rates.inputs, [rates.inputs.first, rates.inputs.first]);
+    expect(_key('estimate-average'), findsOneWidget);
+    expect(_key('estimate-retry'), findsNothing);
+  });
   testWidgets('explicit location autofill displays and remains editable', (
     tester,
   ) async {
@@ -290,15 +733,22 @@ void main() {
         repository.demoStore.listings[request.id]?.summary,
         request.description,
       );
-      tester
-          .element(find.byType(CustomerQuotesPage))
-          .goNamed(
-            AppRouteNames.serviceRequestDetail,
-            pathParameters: {'requestId': request.id},
-          );
-      await _settle(tester);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
+      await tester.pageBack();
+      await _settle(tester);
+      expect(find.byType(ServiceRequestHistoryPage), findsOneWidget);
+      await _tap(tester, find.text('Kitchen tap leaks'));
+      expect(find.byType(CustomerQuotesPage), findsOneWidget);
+      expect(
+        tester
+            .widget<CustomerQuotesPage>(find.byType(CustomerQuotesPage))
+            .requestId,
+        request.id,
+      );
+      expect(find.byType(ServiceRequestDetailPage), findsNothing);
+      await _tap(tester, _key('marketplace-open-request'));
+      expect(find.byType(ServiceRequestDetailPage), findsOneWidget);
       expect(repository.downloads, 0);
       await _tap(
         tester,
@@ -335,6 +785,9 @@ void main() {
         find.byKey(const ValueKey('cancel-service-request')),
         findsNothing,
       );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(CustomerQuotesPage), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.byType(ServiceRequestHistoryPage), findsOneWidget);

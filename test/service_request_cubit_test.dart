@@ -480,6 +480,36 @@ void main() {
       expect(marketplace.attempts, isEmpty);
     });
 
+    test(
+      'failed upload keeps the draft editable to post without the photo',
+      () async {
+        await cubit.pickPhoto();
+        cubit.setConsent(true);
+        final draft = cubit.state.draft;
+        repository.failure = const ServerFailure(
+          'requests.errors.photo_upload_failed',
+        );
+        await cubit.submit();
+        expect(cubit.state.errorMessage, 'requests.errors.photo_upload_failed');
+        expect(cubit.state.draft, same(draft));
+        expect(cubit.state.canEdit, isTrue);
+        expect(marketplace.attempts, isEmpty);
+
+        cubit.previousStep();
+        cubit.previousStep();
+        expect(cubit.state.step, 0);
+        cubit.removePhoto(draft.photos.single.id);
+        expect(cubit.state.draft.consent, isFalse);
+        cubit.nextStep();
+        cubit.nextStep();
+        cubit.setConsent(true);
+        repository.failure = null;
+        await cubit.submit();
+        expect(cubit.state.submitted!.photos, isEmpty);
+        expect(marketplace.attempts.single.id, draft.id);
+      },
+    );
+
     test('failed publication retries canonical saved request without retyping or duplicate save', () async {
       marketplace.failure = const ServerFailure('marketplace.errors.uncertain');
       final draft = cubit.state.draft;

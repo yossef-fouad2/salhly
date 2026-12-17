@@ -637,6 +637,7 @@ void main() {
       await _pump(tester, journey, AppRoutes.jobs);
       expect(find.byType(JobsPage), findsOneWidget);
       expect(find.text('My bookings'), findsOneWidget);
+      expect(find.text('Confirmed inspection'), findsOneWidget);
       await _tap(tester, 'booking-inspection-${visit.id}');
       expect(find.byType(InspectionDispatchPage), findsOneWidget);
       final cubit = tester
@@ -760,7 +761,7 @@ void main() {
         reason: key,
       );
     }
-    expect(en['home.discovery_title'], 'What do you need help with?');
+    expect(en['home.discovery_title'], 'Services for your home');
     expect(en['requests.new_request'], 'Request a service');
     expect(en['bookings.title'], 'My bookings');
     expect(en['marketplace.jobs'], 'My jobs');

@@ -1,4 +1,5 @@
 import '../../imports/imports.dart';
+import 'request_estimate_panel.dart';
 import 'service_request_form_cubit.dart';
 import 'service_request_location_step.dart';
 
@@ -84,6 +85,7 @@ class ServiceRequestReviewStep extends StatelessWidget {
               ],
             ),
           ),
+          const RequestEstimatePanel(),
           SizedBox(height: AppSpacing.md),
           AppCard(
             color: context.colors.primaryContainer,

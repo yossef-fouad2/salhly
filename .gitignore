@@ -62,6 +62,7 @@ Desktop.ini
 *.tmp
 *.log
 npm-debug.log*
+.agents
 
 # Local agent state and generated code index, not shared configuration
 /.kilo/agent-manager.json

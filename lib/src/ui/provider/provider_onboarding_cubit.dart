@@ -4,13 +4,25 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../data/models/provider_profile.dart';
+import '../../data/models/provider_avatar.dart';
 import '../../data/models/service_category.dart';
 import '../../data/models/verification_document.dart';
 import '../../data/repositories/catalog_repository.dart';
 import '../../data/repositories/provider_repository.dart';
 import '../../services/verification_document_picker.dart';
+import '../../services/provider_photo_preparer.dart';
+import '../../utils/failure.dart';
 
-enum ProviderOperation { idle, loading, saving, picking, submitting, reading }
+enum ProviderOperation {
+  idle,
+  loading,
+  saving,
+  picking,
+  submitting,
+  reading,
+  pickingAvatar,
+  savingAvatar,
+}
 
 class ProviderOnboardingState extends Equatable {
   const ProviderOnboardingState({
@@ -23,6 +35,12 @@ class ProviderOnboardingState extends Equatable {
     this.consent = false,
     this.errorMessage,
     this.notice,
+    this.avatar,
+    this.avatarDraft,
+    this.avatarConsent = false,
+    this.avatarLoaded = false,
+    this.avatarUncertain = false,
+    this.avatarError,
   });
 
   final ProviderProfile? profile;
@@ -34,13 +52,22 @@ class ProviderOnboardingState extends Equatable {
   final bool consent;
   final String? errorMessage;
   final String? notice;
+  final ProviderAvatar? avatar;
+  final Uint8List? avatarDraft;
+  final bool avatarConsent;
+  final bool avatarLoaded;
+  final bool avatarUncertain;
+  final String? avatarError;
 
-  bool get isBusy => operation != ProviderOperation.idle;
+  bool get isBusy => operation != ProviderOperation.idle || avatarUncertain;
   bool get canEdit => !isBusy && (profile?.canEdit ?? false);
-  bool get hasUnsavedChanges => isDirty || document != null;
+  bool get hasUnsavedChanges =>
+      isDirty || document != null || avatarDraft != null;
   bool get isWriting =>
       operation == ProviderOperation.saving ||
-      operation == ProviderOperation.submitting;
+      operation == ProviderOperation.submitting ||
+      operation == ProviderOperation.savingAvatar ||
+      avatarUncertain;
 
   ProviderOnboardingState copyWith({
     ProviderProfile? profile,
@@ -53,6 +80,15 @@ class ProviderOnboardingState extends Equatable {
     bool? consent,
     String? errorMessage,
     String? notice,
+    ProviderAvatar? avatar,
+    bool clearAvatar = false,
+    Uint8List? avatarDraft,
+    bool clearAvatarDraft = false,
+    bool? avatarConsent,
+    bool? avatarLoaded,
+    bool? avatarUncertain,
+    String? avatarError,
+    bool clearAvatarError = false,
   }) => ProviderOnboardingState(
     profile: profile ?? this.profile,
     categories: categories ?? this.categories,
@@ -63,6 +99,12 @@ class ProviderOnboardingState extends Equatable {
     consent: consent ?? this.consent,
     errorMessage: errorMessage,
     notice: notice,
+    avatar: clearAvatar ? null : avatar ?? this.avatar,
+    avatarDraft: clearAvatarDraft ? null : avatarDraft ?? this.avatarDraft,
+    avatarConsent: avatarConsent ?? this.avatarConsent,
+    avatarLoaded: avatarLoaded ?? this.avatarLoaded,
+    avatarUncertain: avatarUncertain ?? this.avatarUncertain,
+    avatarError: clearAvatarError ? null : avatarError ?? this.avatarError,
   );
 
   @override
@@ -76,6 +118,12 @@ class ProviderOnboardingState extends Equatable {
     consent,
     errorMessage,
     notice,
+    avatar,
+    avatarDraft,
+    avatarConsent,
+    avatarLoaded,
+    avatarUncertain,
+    avatarError,
   ];
 }
 
@@ -96,9 +144,10 @@ class ProviderOnboardingCubit extends Cubit<ProviderOnboardingState> {
   Future<void> load() async {
     if (state.isBusy) return;
     emit(state.copyWith(operation: ProviderOperation.loading));
-    final (profileResult, catalogResult) = await (
+    final (profileResult, catalogResult, avatarResult) = await (
       _repository.loadProfile(_userId),
       _catalog.loadCategories(),
+      _repository.loadAvatar(_userId),
     ).wait;
     if (isClosed) return;
     profileResult.fold((failure) => _fail(failure.message), (profile) {
@@ -112,6 +161,11 @@ class ProviderOnboardingCubit extends Cubit<ProviderOnboardingState> {
       final draft = state.isDirty
           ? state.profile!.copyWith(verification: profile.verification)
           : profile;
+      String? avatarError;
+      final avatar = avatarResult.fold((failure) {
+        avatarError = failure.message;
+        return state.avatar;
+      }, (avatar) => avatar);
       emit(
         state.copyWith(
           profile: draft,
@@ -123,10 +177,123 @@ class ProviderOnboardingCubit extends Cubit<ProviderOnboardingState> {
           clearDocument: !profile.canSubmit,
           consent: profile.canSubmit ? state.consent : false,
           errorMessage: catalogError,
+          avatar: avatar,
+          clearAvatar: avatarError == null && avatar == null,
+          avatarLoaded: avatarError == null,
+          avatarError: avatarError,
+          clearAvatarError: avatarError == null,
+          avatarUncertain: _repository.hasPendingAvatar(_userId),
         ),
       );
     });
   }
+
+  Future<void> pickAvatar() async {
+    if (isClosed || state.isBusy || state.profile == null) return;
+    emit(
+      state.copyWith(
+        operation: ProviderOperation.pickingAvatar,
+        clearAvatarError: true,
+      ),
+    );
+    final result = await _documentPicker.pick();
+    if (isClosed) return;
+    final document = result.fold((failure) {
+      _failAvatar(failure.message);
+      return null;
+    }, (document) => document);
+    if (document == null) {
+      if (state.operation != ProviderOperation.idle) {
+        emit(state.copyWith(operation: ProviderOperation.idle));
+      }
+      return;
+    }
+    try {
+      final bytes = await const ProviderPhotoPreparer().prepare(document);
+      if (isClosed) return;
+      emit(
+        state.copyWith(
+          operation: ProviderOperation.idle,
+          avatarDraft: bytes,
+          avatarConsent: false,
+        ),
+      );
+    } on Failure catch (failure) {
+      if (!isClosed) _failAvatar(failure.message);
+    }
+  }
+
+  void setAvatarConsent(bool value) {
+    if (state.isBusy) return;
+    emit(state.copyWith(avatarConsent: value, clearAvatarError: true));
+  }
+
+  void discardAvatar() {
+    if (state.isBusy) return;
+    emit(
+      state.copyWith(
+        clearAvatarDraft: true,
+        avatarConsent: false,
+        clearAvatarError: true,
+      ),
+    );
+  }
+
+  Future<void> saveAvatar({bool remove = false, bool retry = false}) async {
+    if (isClosed ||
+        state.operation != ProviderOperation.idle ||
+        (state.avatarUncertain && !retry) ||
+        state.profile == null) {
+      return;
+    }
+    if (!remove && !retry && state.avatarDraft == null) return;
+    if (!remove && !retry && !state.avatarConsent) {
+      return _failAvatar('provider.errors.avatar_consent');
+    }
+    emit(
+      state.copyWith(
+        operation: ProviderOperation.savingAvatar,
+        clearAvatarError: true,
+      ),
+    );
+    final result = await (retry
+        ? _repository.retryAvatar(_userId)
+        : _repository.saveAvatar(
+            userId: _userId,
+            bytes: remove ? null : state.avatarDraft,
+            consent: state.avatarConsent,
+          ));
+    if (isClosed) return;
+    result.fold((failure) => _failAvatar(failure.message), (avatar) {
+      emit(
+        state.copyWith(
+          avatar: avatar,
+          clearAvatar: avatar == null,
+          clearAvatarDraft: true,
+          avatarConsent: false,
+          avatarLoaded: true,
+          avatarUncertain: false,
+          operation: ProviderOperation.idle,
+          notice: 'provider.photo_saved',
+        ),
+      );
+    });
+  }
+
+  void _failAvatar(String message) => emit(
+    state.copyWith(
+      operation: ProviderOperation.idle,
+      avatarError:
+          const {
+            'provider.errors.document_type',
+            'provider.errors.document_size',
+            'provider.errors.document_read',
+          }.contains(message)
+          ? 'provider.errors.avatar_photo'
+          : message,
+      avatarUncertain: _repository.hasPendingAvatar(_userId),
+    ),
+  );
 
   void setStep(int step) {
     if (state.isBusy || step < 0 || step > 2) return;

@@ -2,13 +2,16 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:salahly/src/data/models/auth_session.dart';
 import 'package:salahly/src/data/models/provider_profile.dart';
+import 'package:salahly/src/data/models/provider_avatar.dart';
 import 'package:salahly/src/data/models/user_model.dart';
 import 'package:salahly/src/data/models/verification_document.dart';
 import 'package:salahly/src/data/repositories/auth_repository.dart';
 import 'package:salahly/src/data/repositories/catalog_repository.dart';
+import 'package:salahly/src/data/repositories/demo_marketplace_store.dart';
 import 'package:salahly/src/utils/error_handler.dart';
 import 'package:salahly/src/utils/failure.dart';
 import 'package:salahly/src/utils/logger.dart';
@@ -18,10 +21,20 @@ import 'package:salahly/src/utils/typedefs.dart';
 typedef _CheckAccess = void Function();
 
 class ProviderRepository {
-  ProviderRepository({required this._authRepository, this._client});
+  ProviderRepository({
+    required this._authRepository,
+    this._client,
+    DemoMarketplaceStore? demoStore,
+  }) : _demoStore = demoStore ?? DemoMarketplaceStore();
 
   final AuthRepository _authRepository;
   final SupabaseClient? _client;
+  final DemoMarketplaceStore _demoStore;
+  final _pendingAvatars =
+      <
+        String,
+        ({String? path, Uint8List? bytes, String? previousPath, bool uploaded})
+      >{};
   final _demoProfiles = <String, ProviderProfile>{};
   final _demoDocuments = <String, VerificationDocument>{};
   final _writingUsers = <String>{};
@@ -44,9 +57,213 @@ class ProviderRepository {
     'provider.errors.document_unavailable',
     'provider.errors.document_type',
     'provider.errors.document_size',
+    'provider.errors.avatar_photo',
+    'provider.errors.avatar_consent',
+    'provider.errors.avatar_unavailable',
   };
 
   bool get isDemo => _authRepository.isDemo;
+
+  bool hasPendingAvatar(String userId) => _pendingAvatars.containsKey(userId);
+
+  FutureEither<ProviderAvatar?> retryAvatar(String userId) {
+    final pending = _pendingAvatars[userId];
+    return pending == null
+        ? loadAvatar(userId)
+        : saveAvatar(userId: userId, bytes: pending.bytes, consent: true);
+  }
+
+  FutureEither<ProviderAvatar?> loadAvatar(String userId) =>
+      _withProvider(userId, (check) async {
+        if (isDemo) return _demoStore.avatars[userId];
+        return _avatar(await _loadAvatarPath(userId, check));
+      });
+
+  FutureEither<ProviderAvatar?> saveAvatar({
+    required String userId,
+    required Uint8List? bytes,
+    required bool consent,
+  }) => _withProvider(userId, (check) async {
+    if (bytes != null) {
+      if (!consent) {
+        throw const ServerFailure('provider.errors.avatar_consent');
+      }
+      if (bytes.isEmpty ||
+          bytes.length > ProviderAvatar.maxBytes ||
+          VerificationDocument.fromBytes(bytes).mimeType != 'image/png') {
+        throw const ServerFailure('provider.errors.avatar_photo');
+      }
+    }
+    if (isDemo) {
+      if (bytes == null) {
+        _demoStore.avatars.remove(userId);
+        return null;
+      }
+      final saved = ProviderAvatar(
+        bytes: Uint8List.fromList(bytes).asUnmodifiableView(),
+      );
+      _demoStore.avatars[userId] = saved;
+      return saved;
+    }
+    final wasPending = hasPendingAvatar(userId);
+    if (!wasPending) {
+      final previousPath = await _loadAvatarPath(userId, check);
+      final token = List.generate(
+        16,
+        (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      _pendingAvatars[userId] = (
+        path: bytes == null ? null : '$userId/$token.png',
+        bytes: bytes == null
+            ? null
+            : Uint8List.fromList(bytes).asUnmodifiableView(),
+        previousPath: previousPath,
+        uploaded: false,
+      );
+    }
+    final pending = _pendingAvatars[userId]!;
+    if (!listEquals(pending.bytes, bytes)) {
+      throw const ServerFailure('provider.errors.avatar_uncertain');
+    }
+    final storage = _client!.storage.from(ProviderAvatar.bucket);
+    String? savedPath;
+    try {
+      if (pending.path != null) {
+        var uploaded = pending.uploaded;
+        if (!uploaded && wasPending) {
+          try {
+            final existing = await storage.download(pending.path!);
+            check();
+            if (!listEquals(existing, pending.bytes)) {
+              throw const ServerFailure('provider.errors.avatar_unavailable');
+            }
+            uploaded = true;
+          } on StorageException catch (error) {
+            if (error.statusCode != '404' && error.statusCode != '400') rethrow;
+          }
+        }
+        if (!uploaded) {
+          try {
+            await storage.uploadBinary(
+              pending.path!,
+              pending.bytes!,
+              fileOptions: const FileOptions(
+                contentType: 'image/png',
+                upsert: false,
+              ),
+              retryAttempts: 0,
+            );
+          } on StorageException catch (error) {
+            if (error.statusCode != '409') rethrow;
+            final existing = await storage.download(pending.path!);
+            check();
+            if (!listEquals(existing, pending.bytes)) {
+              throw const ServerFailure('provider.errors.avatar_unavailable');
+            }
+          }
+        }
+        check();
+        _pendingAvatars[userId] = (
+          path: pending.path,
+          bytes: pending.bytes,
+          previousPath: pending.previousPath,
+          uploaded: true,
+        );
+      }
+      final data = await _client.rpc<Object?>(
+        'set_provider_avatar',
+        params: {'p_storage_path': pending.path, 'p_consent': consent},
+      );
+      check();
+      savedPath = _avatarPathFrom(data, userId);
+      if (savedPath != pending.path) {
+        throw const ServerFailure('provider.errors.avatar_unavailable');
+      }
+    } catch (error) {
+      check();
+      final definite =
+          !wasPending &&
+          ((error is PostgrestException &&
+                  (_sqlErrorKeys.contains(error.message) ||
+                      error.code == '42501' ||
+                      error.code == 'PGRST202' ||
+                      error.code == '42883')) ||
+              (error is StorageException &&
+                  const [
+                    '400',
+                    '401',
+                    '403',
+                    '404',
+                    '413',
+                    '415',
+                  ].contains(error.statusCode)));
+      if (definite) {
+        _pendingAvatars.remove(userId);
+        if (pending.path != null) {
+          try {
+            await storage.remove([pending.path!]);
+            check();
+          } catch (_) {
+            check();
+            AppLogger.warning('Unused provider photo cleanup deferred.');
+          }
+        }
+        throw error is StorageException
+            ? const ServerFailure('provider.errors.avatar_unavailable')
+            : _safeFailure(error);
+      }
+      try {
+        savedPath = await _loadAvatarPath(userId, check);
+        if (savedPath != pending.path) {
+          throw const ServerFailure('provider.errors.avatar_uncertain');
+        }
+      } catch (_) {
+        check();
+        // Keep the original bytes/path for an idempotent retry, not a new upload.
+        throw const ServerFailure('provider.errors.avatar_uncertain');
+      }
+    }
+    _pendingAvatars.remove(userId);
+    if (pending.previousPath != null && pending.previousPath != savedPath) {
+      try {
+        check();
+        await storage.remove([pending.previousPath!]);
+        check();
+      } catch (_) {
+        check();
+        AppLogger.warning('Previous provider photo cleanup deferred.');
+      }
+    }
+    return _avatar(savedPath);
+  }, writes: true);
+
+  Future<String?> _loadAvatarPath(String userId, _CheckAccess check) async {
+    final data = await _client!.rpc<Object?>('get_provider_avatar');
+    check();
+    return _avatarPathFrom(data, userId);
+  }
+
+  String? _avatarPathFrom(Object? data, String userId) {
+    if (data is! Map<String, dynamic> ||
+        data['provider_id'] != userId ||
+        !data.containsKey('storage_path')) {
+      throw const ServerFailure('provider.errors.avatar_unavailable');
+    }
+    final path = data['storage_path'];
+    if (path != null &&
+        (path is! String ||
+            !RegExp('^${RegExp.escape(userId)}/[0-9a-f]{32}\\.(jpg|png)\$')
+                .hasMatch(path))) {
+      throw const ServerFailure('provider.errors.avatar_unavailable');
+    }
+    return path as String?;
+  }
+
+  ProviderAvatar? _avatar(String? path) => path == null
+      ? null
+      : ProviderAvatar(
+          url: _client!.storage.from(ProviderAvatar.bucket).getPublicUrl(path),
+        );
 
   FutureEither<ProviderProfile> loadProfile(String userId) {
     return _withProvider(userId, (check) => _loadProfile(userId, check));

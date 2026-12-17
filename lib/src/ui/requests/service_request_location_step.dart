@@ -1,4 +1,5 @@
 import '../../imports/imports.dart';
+import 'request_estimate_panel.dart';
 import 'service_request_form_cubit.dart';
 
 String formatRequestPreferredTime(BuildContext context, DateTime? value) {
@@ -170,6 +171,7 @@ class _ServiceRequestLocationStepState
               ],
             ),
           ),
+          const RequestEstimatePanel(requireCity: true),
           SizedBox(height: AppSpacing.md),
           AppCard(
             child:

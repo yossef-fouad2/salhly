@@ -1,8 +1,7 @@
-import 'package:salahly/src/data/repositories/auth_repository.dart';
-import 'package:salahly/src/data/repositories/demo_auth_repository.dart';
 import 'package:salahly/src/imports/imports.dart';
 
 import 'bloc/auth_bloc.dart';
+import 'widgets/auth_controls.dart';
 import 'widgets/auth_scaffold.dart';
 
 class VerifyEmailScreen extends StatefulWidget {
@@ -46,69 +45,52 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
   Widget build(BuildContext context) {
     final loading = context.select((AuthBloc bloc) => bloc.state.isLoading);
     return AuthScaffold(
-      title: 'auth.verify_email'.tr(),
-      subtitle: 'auth.verify_email_subtitle'.tr(),
+      title: 'auth.verify_email'.tr(context: context),
+      subtitle: 'auth.verify_email_subtitle'.tr(context: context),
+      showDemoCode: true,
+      backLabel: 'auth.back_to_login'.tr(context: context),
+      onBack: loading ? null : () => context.goNamed(AppRouteNames.login),
       children: [
-        if (context.read<AuthRepository>().isDemo) ...[
-          Text(
-            'auth.demo_code'.tr(
-              namedArgs: {'code': DemoAuthRepository.demoCode},
-            ),
-            style: context.textTheme.bodyMedium?.copyWith(
-              color: context.colors.secondary,
-            ),
-          ),
-          SizedBox(height: AppSpacing.md),
-        ],
         Form(
           key: _formKey,
-          child: Column(
+          child: AuthGroup(
             children: [
               AppTextField(
                 controller: _email,
-                label: 'auth.email'.tr(),
+                label: 'auth.email'.tr(context: context),
                 enabled: !loading,
                 validator: FormValidators.email,
                 keyboardType: TextInputType.emailAddress,
+                textDirection: TextDirection.ltr,
                 textInputAction: TextInputAction.next,
                 autocorrect: false,
-                prefixIcon: const Icon(Icons.email_outlined),
               ),
-              SizedBox(height: AppSpacing.md),
               AppTextField(
                 controller: _code,
-                label: 'auth.code'.tr(),
+                label: 'auth.code'.tr(context: context),
                 enabled: !loading,
                 validator: FormValidators.code,
                 keyboardType: TextInputType.number,
+                textDirection: TextDirection.ltr,
                 textInputAction: TextInputAction.done,
                 onFieldSubmitted: (_) => _submit(),
                 autofillHints: const [AutofillHints.oneTimeCode],
                 autocorrect: false,
                 enableSuggestions: false,
-                prefixIcon: const Icon(Icons.pin_outlined),
               ),
             ],
           ),
         ),
         SizedBox(height: AppSpacing.lg),
-        AppButton(
-          label: 'auth.verify_email'.tr(),
-          height: ButtonSize.large,
-          isFullWidth: true,
+        AuthPrimaryButton(
+          label: 'auth.verify_email'.tr(context: context),
           isLoading: loading,
-          suffixIcon: const Icon(Icons.arrow_forward_rounded, size: 20),
-          onPressed: _submit,
+          onPressed: loading ? null : _submit,
         ),
+        SizedBox(height: AppSpacing.sm),
         TextButton(
           onPressed: loading ? null : _resend,
-          child: Text('auth.resend_code'.tr()),
-        ),
-        TextButton(
-          onPressed: loading
-              ? null
-              : () => context.goNamed(AppRouteNames.login),
-          child: Text('auth.back_to_login'.tr()),
+          child: Text('auth.resend_code'.tr(context: context)),
         ),
       ],
     );

@@ -30,6 +30,8 @@ abstract final class AppRoutes {
   static const String inspectionDispatch = '/inspections';
   static const String jobs = '/jobs';
   static const String jobDetail = '/jobs/:jobId';
+  static const String secureGuard = '/secureguard';
+  static const String securityAlertDetail = '/secureguard/alerts/:alertId';
 }
 
 abstract final class AppRouteNames {
@@ -58,4 +60,6 @@ abstract final class AppRouteNames {
   static const inspectionDispatch = 'inspectionDispatch';
   static const jobs = 'jobs';
   static const jobDetail = 'jobDetail';
+  static const secureGuard = 'secureGuard';
+  static const securityAlertDetail = 'securityAlertDetail';
 }

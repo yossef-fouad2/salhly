@@ -33,6 +33,7 @@ dependencies:
   # Images & SVG
   cached_network_image: ^3.4.1
   flutter_svg: ^2.2.4
+  image: 4.12.0
 
   # Icons
   hugeicons: ^1.1.5

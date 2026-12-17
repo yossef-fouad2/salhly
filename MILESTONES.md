@@ -352,16 +352,17 @@ the presence of implementation files.
 
 ## Future Product Roadmap
 
-All remaining milestones below are **not started**. Their order can be revised after
-reviewing the foundation. Each database feature ships with its migration,
+The status of completed AI/estimate work is recorded below; the other milestones
+remain pending. Their order can be revised after reviewing the foundation.
+Each database feature ships with its migration,
 constraints, ownership policies, and relevant authorization tests.
 
 | Milestone | Goals and Screens | Database / Integration | Security and Acceptance | Dependencies / Risks |
 | --- | --- | --- | --- | --- |
 | M9: Work history and reviews | Before/after photos, completed work, rating and review screens | Private job photos, reviews, aggregates | Completed-job eligibility, unique review per job, signed URL and moderation tests | M7; protect location/photo privacy |
 | M10: Live notifications | Durable job/quote alerts, read state, reconnect behavior | Notification event generation, Realtime, optional push delivery | Private channels, deduplication, reconnect and recipient tests; Realtime is not the only record | M7; native push setup needs separate approval |
-| M11: AI problem assistant | Photo/text suggestions and customer-confirmed request draft | Harden existing Edge Function; AI diagnoses and private uploads | Server-only AI secrets, rate limits, validated structured output, uncertainty and safety tests | M6; unreliable models and timeouts must not block manual requests |
-| M12: Price estimates | Explainable indicative price ranges and quote breakdown | Pricing rules and estimate snapshots; integer minor units | No invented guaranteed prices; currency/rounding/rule tests; customer approves extras | M7; requires validated local pricing assumptions |
+| M11: AI problem assistant | Optional photo/text assistance and editable customer-confirmed draft implemented | Deployed guarded Edge Function; prepared image input, ephemeral suggestions, service-only durable quotas | Server-only secrets left for owner; exact schema, session/consent guards, bounded reads and timeouts | Implemented below; real Gemini quality/hosted authenticated acceptance pending |
+| M12: Price estimates | Deterministic washing-machine/AC preview implemented locally in request Review | One confirmed scope, secured published-rate RPC, immutable page-local snapshot; integer EGP minor units | Sources/terms/expiry and separate inspection fees; synthetic demo only, live no-data unavailable | Local milestone complete below; hosted acceptance and genuine-data validation pending |
 | M13: Complaints and warranties | Job complaints, provider terms, claims, review tools | Complaints, warranties, claims and admin audit trail | Scoped evidence access and trusted decisions; workflow tests; no universal warranty promise | M7/M9; policy and administrator responsibilities |
 | M14: Release readiness | Accessibility, final design, performance, demo script | Database integration/security suite, monitoring and backup checks | Cross-user RLS/Storage tests, abuse checks, release signing and real-device acceptance | All approved features; native branding/configuration and production secrets supplied separately |
 
@@ -760,3 +761,113 @@ no-match state and the difficult-to-find timed sample-response control.
 - Hosted Supabase acceptance, device GPS/permission dialogs and performance remain
   unverified. Grounded estimates, AI, live technician maps/alerts, preventive
   scheduling and the full inspection completion/repair lifecycle remain future work.
+
+## Deterministic Grounded Estimates (2026-11-17)
+
+- Implemented the optional washing-machine/AC repair preview in the existing
+  problem/location/review request flow. Customers explicitly choose one supported
+  scope; no registered appliance or repeated problem description is required.
+  Other categories omit the panel. Posting without an estimate or after an
+  unavailable result preserves the existing single publication consent/action.
+- Added `202611170001_grounded_estimates.sql`, a customer-only read RPC over current
+  applicable immutable published versions. Provider role, verification, active
+  category/type/scope, exact normalized city, withdrawal and expiry are enforced.
+  No rate-table grants, private provider data, quote/job writes or persisted preview
+  state were added. Historical published versions retain their existing protections.
+- The integer EGP envelope compares the lowest provider minimum and highest provider
+  maximum for the same selected work, never sums alternative providers/diagnoses.
+  Individual sources expose display name, version/revision, publication and expiry,
+  inclusions/exclusions and a separate inspection fee with no automatic repair credit.
+  Parts/additional work require confirmation in a separate quote.
+- Reused `MaintenanceRepository`, its actor/session guards and shared demo store,
+  plus the existing request Cubit. Only category/type/scope/city leave the form for
+  pricing. Input changes invalidate snapshots; stale replies and logout/recovery/
+  account replacement cannot restore them. Demo is explicitly synthetic, and live
+  missing applicable rates never fall back to demo data. No AI or diagnostic
+  inference is implemented by this milestone.
+- English/Arabic generated strings and source explanations are complete. Widget
+  coverage exercises 320px dark enlarged text in both locales, expanding sources,
+  empty pricing and optional one-step posting. It caught and fixed an expansion
+  state collision with the request scroll-position key.
+- `flutter pub get`, locale generation and whole-app `flutter analyze --no-pub`
+  succeeded. Final `flutter test --no-pub --concurrency=2 --reporter expanded`
+  passed **979 tests**, including **46 added tests**. The focused estimate/request
+  suites passed **58 tests**. Coverage includes integer ranges, fee separation,
+  exclusions, current eligibility, no-data, live transport privacy, malformed/live
+  synthetic rejection and delayed replies after input/session changes.
+- Native PostgreSQL 18.6 passed **10 fresh migrations and 10 ordered reruns**,
+  **18 rollback-suite runs**, **6,154 PASS notices**, and **44 deterministic
+  concurrency schedules**. The estimate suite runs against fresh and populated
+  replay databases; original rows survive replay. Isolated PostgreSQL was stopped
+  and its cluster removed. Runner default is now `--through m12`; earlier prefixes
+  remain available.
+- This feature is **uncommitted** for review, following the preceding completed
+  commit `9ae1a059d67bc8c22e95a9a7990b225060c0fec2`. No push/deployment, native/package
+  changes, plan/skill edits or secret changes were made. Graph refresh was attempted
+  but `graphify` is unavailable. Hosted Auth/PostgREST acceptance, genuine provider
+  pricing quality and physical-device checks remain unverified. AI, maps/alerts,
+  preventive scheduling and full inspection completion remain separate work.
+
+## Optional AI Request Assistance (2026-11-20)
+
+- Implemented optional assistance in the existing problem step without a new route
+  or a mandatory wizard stage. One explicitly selected photo and customer symptom
+  description produce a staged service/title/description, questions and uncertainty
+  notes. Only **Use this draft** changes editable fields; it never posts, prices,
+  schedules or authorizes work. Normal posting consent is separate and reset on use.
+- The client prepares a metadata-free PNG with a maximum 1280px edge, validates
+  source dimensions before decoding and disposes native buffers/codecs/images.
+  Original photos remain unchanged. Only prepared pixels, symptoms, locale and
+  explicit AI consent leave the form; address/city/account/appliance data do not.
+  Visible private content remains visible and the consent copy explains this.
+- Added a strict immutable model and authenticated repository with per-call session
+  identity/generation, stale-page checks, sanitized errors and per-user concurrency
+  protection. Fresh logins remain usable; old callbacks cannot restore content after
+  editing, dismissal, navigation, recovery, account change or logout. Demo invokes
+  no AI, invents no suggestions and preserves the complete manual request path.
+- The collapsed optional card follows existing surfaces/tokens. One finite 200ms
+  paint-only fade/translation reveals status and results with a cached child; reduced
+  motion completes immediately. There is no fake percentage, perpetual shimmer,
+  looping loader, animated size calculation or retained outgoing private result.
+- Replaced the experimental function with exact consent/locale/type/length/image
+  validation, current Auth customer verification, a catalog-bounded category enum,
+  separate untrusted user input/system instructions and strict structured-output
+  validation. Request/response reads are capped; provider processing/body reading
+  has a 25-second deadline. Errors are controlled and responses use `no-store`.
+- Added `202611200001_ai_assistance.sql`: private service-only quota counters,
+  five attempts per one-minute window and twenty per 24-hour window, including
+  provider failures. One reused row per profile persists no prompt/photo/result.
+  The counts are atomic across Edge isolates but are not a global billing cap.
+- `flutter pub get`, locale generation and final whole-project
+  `flutter analyze --no-pub` passed. The complete final Flutter suite passed
+  **1,118 tests**, including **139 new AI regressions**: 115 data/image/model,
+  14 Cubit and 10 widget cases. Deno format/type/lint and **15 handler tests** passed.
+  Coverage includes actual editable controller updates, consent/snapshot revocation,
+  locale-specific results at 320px/1200px, large text, immediate reduced-motion
+  opacity and no ongoing scheduled frames while an AI response is pending.
+- An independent security/performance review found a mounted-field reset mismatch
+  before any AI application. Controller synchronization now follows draft resets,
+  changes only differing text to preserve selection/IME composition, and scrolls
+  only on an actual AI application. The reviewer confirmed the fix and all **41
+  existing request-flow tests** passed again afterward. Two additional direct,
+  router-independent widget tests prove mounted fields clear before/after AI use
+  while ordinary selection/IME composition survives synchronization. New test
+  harness lifecycle/async/ticker-settling issues were corrected without adding an
+  app loader or relaxing the bounded no-loop assertions.
+- PostgreSQL 18.7 passed **11 fresh migrations and 11 ordered reruns**, **20 rollback
+  suite runs**, **6,190 PASS notices**, and **48 deterministic concurrency schedules**.
+  Twelve independent quota sessions prove first-insert/minute/day races and rollback
+  atomicity; populated quota counts/window timestamps survive migration replay.
+  Isolated clusters were removed. Runner default is `--through ai`, with previous
+  prefixes retained. An incomplete 18.6 binary package required the current patch.
+- Applied only the new quota migration to the linked test project
+  `uqhykebllzrwmjddbnlg` and deployed `ai-diagnose` ACTIVE version 1. No Gemini secret
+  was set/changed. Hosted HTTP confirmed `503` / `ai.errors.unavailable` with
+  `no-store`; the post-deployment migration dry run reports up to date.
+- Real authenticated Gemini output, provider language/factuality/safety quality,
+  privacy-policy/provider-retention review and physical-device frame timings remain
+  unverified. Prompt safety instructions are not a deterministic safety classifier.
+  A web profile build was attempted, but this scaffold has no configured web target;
+  no platform configuration was created or changed to bypass that restriction.
+  No new Flutter dependency, native edit, secret read/write, commit or Git push was
+  performed. Optional graph refresh was attempted but `graphify` is unavailable.

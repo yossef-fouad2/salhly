@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "mobile-design": {
+      "source": "Dokhacgiakhoa/Agent-Skills-4-Vibe-Coding-CLI",
+      "commit": "c4a059bbf7a8d6b2162071f0fbfe74053faa6d20",
+      "sourceType": "github",
+      "skillPath": ".agent/skills/mobile-design/SKILL.md",
+      "computedHash": "488d63a53d349b822d13dcc5b6cd2fe96574bb862cc3831745454eb23da4e2e6"
+    }
+  }
+}

@@ -120,7 +120,7 @@ void main() {
     'dummy startup guards a protected deep link and validates login',
     (tester) async {
       await _pumpApp(tester, initialLocation: AppRoutes.profile);
-      expect(find.text('Welcome to Salhly'), findsOneWidget);
+      expect(find.text('Sign in to Salhly'), findsOneWidget);
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.text('Demo mode'), findsOneWidget);
       await _tap(tester, 'Sign in');
@@ -129,6 +129,20 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('security admin demo account opens the seeded dashboard', (
+    tester,
+  ) async {
+    await _pumpApp(tester);
+    await _tap(tester, 'Try as security admin');
+    await _tab(tester, 'Profile');
+    expect(
+      find.byKey(const ValueKey('profile-secureguard-entry')),
+      findsOneWidget,
+    );
+    await _tap(tester, 'SecureGuard');
+    expect(find.text('Demo data'), findsOneWidget);
+  });
 
   testWidgets(
     'home has three tabs, filters categories, and explains explicit sharing',
@@ -213,9 +227,23 @@ void main() {
     (tester) async {
       await _pumpApp(tester);
       await _tap(tester, 'Try as customer');
-      expect(find.text('What do you need help with?'), findsOneWidget);
+      expect(find.text('Services for your home'), findsOneWidget);
+      final heroTitle = tester.widget<Text>(
+        find.text('Services for your home'),
+      );
+      expect(heroTitle.style?.fontWeight, FontWeight.w500);
+      expect(heroTitle.style?.letterSpacing, 0);
+      final kicker = tester.widget<Text>(find.text('Home services'));
+      expect(kicker.style?.fontSize, greaterThanOrEqualTo(13));
+      expect(kicker.style?.letterSpacing, 0);
       expect(
-        find.text('Find trusted professionals to take care of your home.'),
+        find.text("Tell us what's wrong and find the right professional."),
+        findsNothing,
+      );
+      expect(
+        find.text(
+          'Describe the work, compare offers, and choose a professional',
+        ),
         findsOneWidget,
       );
       expect(find.text('Request a service'), findsOneWidget);
@@ -232,10 +260,12 @@ void main() {
       final inspections = tester.getRect(
         find.byKey(const ValueKey('open-inspection-dispatch')),
       );
-      expect(bookings.top, requests.top);
-      expect(appliances.top, inspections.top);
-      expect(bookings.right, lessThan(requests.left));
-      expect(bookings.bottom, lessThan(appliances.top));
+      expect(bookings.left, requests.left);
+      expect(requests.left, appliances.left);
+      expect(appliances.left, inspections.left);
+      expect(bookings.bottom, lessThan(requests.top));
+      expect(requests.bottom, lessThan(appliances.top));
+      expect(appliances.bottom, lessThan(inspections.top));
 
       final rootNavigator = Navigator.of(
         tester.element(find.byType(NavigationBar)),
@@ -275,8 +305,167 @@ void main() {
     expect(find.text('My bookings'), findsNothing);
     expect(find.byKey(const ValueKey('home-provider-setup')), findsOneWidget);
     expect(find.byKey(const ValueKey('home-appliances')), findsNothing);
+    final heroTitle = tester.widget<Text>(
+      find.text('Make room for your next opportunity.'),
+    );
+    expect(heroTitle.style?.fontWeight, FontWeight.w700);
+    final painting = find.text('Painting');
+    final categoryCard = find
+        .ancestor(of: painting, matching: find.byType(Card))
+        .first;
+    final icon = tester.widget<Icon>(
+      find.descendant(of: categoryCard, matching: find.byType(Icon)).first,
+    );
+    expect(icon.size, 27);
+    final providerNav = NavigationBarTheme.of(
+      tester.element(find.byType(NavigationBar)),
+    );
+    expect(
+      providerNav.indicatorColor,
+      Theme.of(tester.element(find.byType(NavigationBar))).colorScheme.primary,
+    );
+    expect(
+      providerNav.labelTextStyle?.resolve({WidgetState.selected})?.fontWeight,
+      FontWeight.w700,
+    );
     expect(tester.takeException(), isNull);
   });
+
+  for (final locale in [const Locale('en'), const Locale('ar')]) {
+    testWidgets(
+      'customer footer keeps its quiet styling and dimensions across tabs in $locale',
+      (tester) async {
+        await _pumpApp(tester, locale: locale);
+        final arabic = locale.languageCode == 'ar';
+        await _tap(tester, arabic ? 'التجربة كعميل' : 'Try as customer');
+        final labels = arabic
+            ? ['الرئيسية', 'الإشعارات', 'الملف الشخصي']
+            : ['Home', 'Notifications', 'Profile'];
+        final initialSize = tester.getSize(find.byType(NavigationBar));
+        for (final label in labels) {
+          await _tab(tester, label);
+          final context = tester.element(find.byType(NavigationBar));
+          final theme = NavigationBarTheme.of(context);
+          expect(tester.getSize(find.byType(NavigationBar)), initialSize);
+          expect(theme.height, 80);
+          expect(theme.indicatorColor?.a, closeTo(0.06, 0.001));
+          expect(
+            (theme.indicatorShape as RoundedRectangleBorder).borderRadius,
+            BorderRadius.circular(8),
+          );
+          for (final states in [
+            <WidgetState>{},
+            {WidgetState.selected},
+          ]) {
+            final style = theme.labelTextStyle?.resolve(states);
+            expect(style?.fontSize, 13);
+            expect(style?.fontWeight, FontWeight.w500);
+            expect(style?.letterSpacing, 0);
+            expect(style?.height, arabic ? 1.6 : 1.4);
+          }
+          expect(
+            theme.iconTheme?.resolve({WidgetState.selected})?.color,
+            Theme.of(context).colorScheme.onSurface,
+          );
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+  }
+
+  testWidgets(
+    'customer category icons are quiet and search-empty copy remains functional',
+    (tester) async {
+      await _pumpApp(tester);
+      await _tap(tester, 'Try as customer');
+      final painting = find.text('Painting');
+      final categoryCard = find
+          .ancestor(of: painting, matching: find.byType(Card))
+          .first;
+      final icon = tester.widget<Icon>(
+        find.descendant(of: categoryCard, matching: find.byType(Icon)).first,
+      );
+      expect(icon.size, 20);
+      expect(
+        icon.color,
+        Theme.of(tester.element(painting)).colorScheme.onSurfaceVariant,
+      );
+      expect(tester.widget<Text>(painting).style?.fontWeight, FontWeight.w500);
+      await tester.enterText(
+        _field('Search services'),
+        'no-matching-home-service',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No matching services'), findsOneWidget);
+      await _tap(tester, 'Show all');
+      expect(find.text('Painting'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Arabic Home uses readable type and isolates the customer name', (
+    tester,
+  ) async {
+    await _pumpApp(
+      tester,
+      locale: const Locale('ar'),
+      size: const Size(320, 640),
+      brightness: Brightness.dark,
+      textScale: 1.6,
+    );
+    await _tap(tester, 'التجربة كعميل');
+    final title = tester.widget<Text>(find.text('خدمات لمنزلك'));
+    expect(title.style?.letterSpacing, 0);
+    expect(title.style?.fontWeight, FontWeight.w500);
+    final kicker = tester.widget<Text>(find.text('خدمات المنزل'));
+    expect(kicker.style?.letterSpacing, 0);
+    expect(kicker.style?.fontSize, greaterThanOrEqualTo(13));
+    expect(find.textContaining('\u2068Demo Customer\u2069'), findsOneWidget);
+    final bookings = find.descendant(
+      of: find.byKey(const ValueKey('home-bookings')),
+      matching: find.text('تابع الخدمات واعرض تفاصيل الحجز'),
+    );
+    expect(
+      tester.widget<Text>(bookings).style?.fontSize,
+      greaterThanOrEqualTo(13),
+    );
+    expect(tester.widget<Text>(bookings).style?.letterSpacing, 0);
+    await _tapKey(tester, 'home-explore-services');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'service choices show the description that makes a search result match',
+    (tester) async {
+      await _pumpApp(tester);
+      await _tap(tester, 'Try as customer');
+      await tester.enterText(_field('Search services'), 'sockets');
+      await tester.pumpAndSettle();
+      expect(find.text('Electrical'), findsOneWidget);
+      final resultCard = find
+          .ancestor(of: find.text('Electrical'), matching: find.byType(Card))
+          .first;
+      expect(
+        find.descendant(
+          of: resultCard,
+          matching: find.textContaining('sockets'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Painting'), findsNothing);
+      await _tap(tester, 'Electrical');
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.text('Before you request'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Your preferred time is not a confirmed appointment.',
+        ),
+        findsOneWidget,
+      );
+      await _tap(tester, 'Close');
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'signup remains outside the shell until its email code is confirmed',
@@ -377,7 +566,7 @@ void main() {
       expect(scale.duration, Duration.zero);
     }
     await _tap(tester, 'Sign out');
-    expect(find.text('Welcome to Salhly'), findsOneWidget);
+    expect(find.text('Sign in to Salhly'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

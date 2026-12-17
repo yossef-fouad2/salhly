@@ -1,5 +1,6 @@
 import '../../data/models/user_model.dart';
 import '../../data/repositories/catalog_repository.dart';
+import '../../data/repositories/ai_diagnosis_repository.dart';
 import '../../data/repositories/maintenance_repository.dart';
 import '../../data/repositories/marketplace_repository.dart';
 import '../../data/repositories/service_request_repository.dart';
@@ -35,6 +36,7 @@ class ServiceRequestFormPage extends StatelessWidget {
       userId: userId,
       repository: context.read<ServiceRequestRepository>(),
       catalog: context.read<CatalogRepository>(),
+      aiRepository: context.read<AiDiagnosisRepository>(),
       photoPicker: context.read<RequestPhotoPicker>(),
       locationService: context.read<RequestLocationService>(),
       maintenanceRepository: context.read<MaintenanceRepository>(),

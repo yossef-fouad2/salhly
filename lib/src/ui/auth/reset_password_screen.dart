@@ -1,9 +1,8 @@
-import 'package:salahly/src/data/repositories/auth_repository.dart';
-import 'package:salahly/src/data/repositories/demo_auth_repository.dart';
 import 'package:salahly/src/imports/imports.dart';
 
 import 'bloc/auth_bloc.dart';
 import 'bloc/session_bloc.dart';
+import 'widgets/auth_controls.dart';
 import 'widgets/auth_scaffold.dart';
 import 'widgets/password_field.dart';
 
@@ -62,28 +61,24 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
         session.isLoading;
     final recovering = session.status == SessionStatus.passwordRecovery;
     return AuthScaffold(
-      title: 'auth.reset_password'.tr(),
+      title: 'auth.reset_password'.tr(context: context),
       subtitle:
           (recovering ? 'auth.choose_password' : 'auth.reset_password_subtitle')
-              .tr(),
+              .tr(context: context),
+      showDemoCode: !recovering,
+      backLabel: 'auth.back_to_login'.tr(context: context),
+      onBack: loading ? null : _cancel,
       children: [
-        if (session.errorMessage != null)
+        if (session.errorMessage != null) ...[
           Semantics(
             liveRegion: true,
-            child: Text(
-              session.errorMessage!.tr(),
-              style: context.textTheme.bodyMedium?.copyWith(
-                color: context.colors.error,
+            child: Builder(
+              builder: (context) => Text(
+                session.errorMessage!.tr(context: context),
+                style: context.textTheme.bodyMedium?.copyWith(
+                  color: context.colors.error,
+                ),
               ),
-            ),
-          ),
-        if (context.read<AuthRepository>().isDemo && !recovering) ...[
-          Text(
-            'auth.demo_code'.tr(
-              namedArgs: {'code': DemoAuthRepository.demoCode},
-            ),
-            style: context.textTheme.bodyMedium?.copyWith(
-              color: context.colors.secondary,
             ),
           ),
           SizedBox(height: AppSpacing.md),
@@ -91,73 +86,76 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
         Form(
           key: _formKey,
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!recovering) ...[
-                AppTextField(
-                  controller: _email,
-                  label: 'auth.email'.tr(),
-                  enabled: !loading,
-                  validator: FormValidators.email,
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.next,
-                  autocorrect: false,
-                  prefixIcon: const Icon(Icons.email_outlined),
+              if (!recovering)
+                Padding(
+                  padding: EdgeInsets.only(bottom: AppSpacing.lg),
+                  child: AuthGroup(
+                    children: [
+                      AppTextField(
+                        controller: _email,
+                        label: 'auth.email'.tr(context: context),
+                        enabled: !loading,
+                        validator: FormValidators.email,
+                        keyboardType: TextInputType.emailAddress,
+                        textDirection: TextDirection.ltr,
+                        textInputAction: TextInputAction.next,
+                        autocorrect: false,
+                      ),
+                      AppTextField(
+                        controller: _code,
+                        label: 'auth.code'.tr(context: context),
+                        enabled: !loading,
+                        validator: FormValidators.code,
+                        keyboardType: TextInputType.number,
+                        textDirection: TextDirection.ltr,
+                        textInputAction: TextInputAction.next,
+                        autofillHints: const [AutofillHints.oneTimeCode],
+                        autocorrect: false,
+                        enableSuggestions: false,
+                      ),
+                    ],
+                  ),
                 ),
-                SizedBox(height: AppSpacing.md),
-                AppTextField(
-                  controller: _code,
-                  label: 'auth.code'.tr(),
-                  enabled: !loading,
-                  validator: FormValidators.code,
-                  keyboardType: TextInputType.number,
-                  textInputAction: TextInputAction.next,
-                  autofillHints: const [AutofillHints.oneTimeCode],
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  prefixIcon: const Icon(Icons.pin_outlined),
-                ),
-                SizedBox(height: AppSpacing.md),
-              ],
-              PasswordField(
-                controller: _password,
-                label: 'auth.new_password'.tr(),
-                enabled: !loading,
-                isNewPassword: true,
-                validator: FormValidators.password,
-              ),
-              SizedBox(height: AppSpacing.md),
-              PasswordField(
-                controller: _confirmation,
-                label: 'auth.confirm_password'.tr(),
-                enabled: !loading,
-                isNewPassword: true,
-                validator: (value) =>
-                    FormValidators.confirmPassword(value, _password.text),
-                onSubmitted: (_) => _submit(),
+              AuthGroup(
+                children: [
+                  PasswordField(
+                    controller: _password,
+                    label: 'auth.new_password'.tr(context: context),
+                    enabled: !loading,
+                    isNewPassword: true,
+                    validator: FormValidators.password,
+                  ),
+                  PasswordField(
+                    controller: _confirmation,
+                    label: 'auth.confirm_password'.tr(context: context),
+                    enabled: !loading,
+                    isNewPassword: true,
+                    validator: (value) =>
+                        FormValidators.confirmPassword(value, _password.text),
+                    onSubmitted: (_) => _submit(),
+                  ),
+                ],
               ),
             ],
           ),
         ),
         SizedBox(height: AppSpacing.lg),
-        AppButton(
-          label: 'auth.update_password'.tr(),
-          height: ButtonSize.large,
-          isFullWidth: true,
+        AuthPrimaryButton(
+          label: 'auth.update_password'.tr(context: context),
           isLoading: loading,
-          suffixIcon: const Icon(Icons.arrow_forward_rounded, size: 20),
-          onPressed: _submit,
+          onPressed: loading ? null : _submit,
         ),
-        if (!recovering)
+        if (!recovering) ...[
+          SizedBox(height: AppSpacing.sm),
           TextButton(
             onPressed: loading
                 ? null
                 : () => context.goNamed(AppRouteNames.forgotPassword),
-            child: Text('auth.resend_code'.tr()),
+            child: Text('auth.resend_code'.tr(context: context)),
           ),
-        TextButton(
-          onPressed: loading ? null : _cancel,
-          child: Text('auth.back_to_login'.tr()),
-        ),
+        ],
       ],
     );
   }

@@ -528,7 +528,10 @@ begin
     perform pg_temp.marketplace_assert(jsonb_array_length(next_page -> 'items') = 1,
       'offer provider projection returns the requested quoting provider');
     perform pg_temp.marketplace_keys(next_page #> '{items,0}',
-      array['provider_id','bio','service_areas','verified'],
+      case when pg_catalog.to_regprocedure('public.get_service_job_review(uuid)') is null
+        then array['provider_id','bio','service_areas','verified']
+        else array['provider_id','bio','service_areas','verified','avatar_path','average_rating','review_count']
+      end,
       'offer provider projection is an explicit public field allowlist without contacts credentials or fictional ratings');
     perform pg_temp.marketplace_assert(next_page #> '{items,0,verified}' = 'true'::jsonb,
       'offer verification is sourced from the latest actual credential status');

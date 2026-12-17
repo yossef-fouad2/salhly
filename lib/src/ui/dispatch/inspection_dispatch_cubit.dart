@@ -13,6 +13,12 @@ import '../../utils/failure.dart';
 import '../auth/bloc/session_bloc.dart';
 import '../marketplace/marketplace_session.dart';
 
+extension InspectionOfferPresentation on InspectionOfferStatus {
+  bool get isIncoming =>
+      this == InspectionOfferStatus.pending ||
+      this == InspectionOfferStatus.reserved;
+}
+
 class InspectionScreenState extends Equatable {
   const InspectionScreenState({
     this.snapshot,
@@ -208,7 +214,8 @@ class InspectionDispatchCubit extends Cubit<InspectionScreenState> {
       state.fresh &&
       customerRequests.isEmpty &&
       incomingOffers.isEmpty &&
-      providerVisits.isEmpty;
+      providerVisits.isEmpty &&
+      offerHistory.isEmpty;
   List<InspectionRequest> get customerRequests {
     final rows = [...?state.snapshot?.requests.where(_matchesRequest)];
     rows.sort((a, b) {
@@ -221,17 +228,26 @@ class InspectionDispatchCubit extends Cubit<InspectionScreenState> {
     return List.unmodifiable(rows);
   }
 
+  Iterable<InspectionOffer> get _providerOffers =>
+      (state.snapshot?.offers ?? const <InspectionOffer>[]).where(
+        (offer) =>
+            offer.providerId == userId &&
+            _matchesParticipantRequest(offer.requestId),
+      );
   List<InspectionOffer> get incomingOffers => List.unmodifiable(
-    (state.snapshot?.offers ?? const <InspectionOffer>[]).where(
-      (offer) =>
-          offer.providerId == userId &&
-          _matchesParticipantRequest(offer.requestId) &&
-          const {
-            InspectionOfferStatus.pending,
-            InspectionOfferStatus.reserved,
-          }.contains(offer.status),
-    ),
+    _providerOffers.where((offer) => offer.status.isIncoming),
   );
+  List<InspectionOffer> get offerHistory {
+    if (!active || isCustomer) return const [];
+    final rows =
+        _providerOffers.where((offer) => !offer.status.isIncoming).toList()
+          ..sort((a, b) {
+            final created = b.createdAt.compareTo(a.createdAt);
+            return created == 0 ? b.id.compareTo(a.id) : created;
+          });
+    return List.unmodifiable(rows);
+  }
+
   List<InspectionVisit> get providerVisits => List.unmodifiable(
     (state.snapshot?.visits ?? const <InspectionVisit>[]).where(
       (visit) =>

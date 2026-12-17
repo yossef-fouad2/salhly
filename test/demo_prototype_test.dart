@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:salahly/src/data/models/auth_session.dart';
+import 'package:salahly/src/data/models/inspection_dispatch.dart';
 import 'package:salahly/src/data/models/maintenance.dart';
 import 'package:salahly/src/data/models/marketplace.dart';
 import 'package:salahly/src/data/models/matching.dart';
@@ -11,8 +12,10 @@ import 'package:salahly/src/data/models/user_model.dart';
 import 'package:salahly/src/data/repositories/auth_repository.dart';
 import 'package:salahly/src/data/repositories/catalog_repository.dart';
 import 'package:salahly/src/data/repositories/demo_auth_repository.dart';
+import 'package:salahly/src/data/repositories/demo_inspection_dispatch_store.dart';
 import 'package:salahly/src/data/repositories/demo_maintenance_store.dart';
 import 'package:salahly/src/data/repositories/demo_marketplace_store.dart';
+import 'package:salahly/src/data/repositories/inspection_dispatch_repository.dart';
 import 'package:salahly/src/data/repositories/maintenance_repository.dart';
 import 'package:salahly/src/data/repositories/marketplace_repository.dart';
 import 'package:salahly/src/data/repositories/matching_repository.dart';
@@ -160,7 +163,12 @@ void main() {
         final market = MarketplaceRepository(authRepository: auth);
         final matching = MatchingRepository(authRepository: auth);
         final maintenance = MaintenanceRepository(null, auth: auth);
+        final inspections = InspectionDispatchRepository(
+          authRepository: auth,
+          now: () => _now,
+        );
         addTearDown(() async {
+          await inspections.dispose();
           await maintenance.dispose();
           await auth.dispose();
         });
@@ -179,6 +187,10 @@ void main() {
         expect(
           await fixture.success(maintenance.appliances(userId: customer.id)),
           isEmpty,
+        );
+        expect(
+          await fixture.success(inspections.loadState(userId: customer.id)),
+          InspectionDispatchState(serverTime: _now),
         );
         await fixture.failure(
           matching.loadMatches(
@@ -782,6 +794,183 @@ void main() {
         }
         expect(store.providers, isNot(contains('demo-provider')));
         expect(store.matchingProfiles, isNot(contains('demo-provider')));
+      },
+    );
+  });
+
+  group('Seeded inspection walkthrough', () {
+    late DemoAuthRepository auth;
+    late DemoInspectionDispatchStore store;
+    late InspectionDispatchRepository inspections;
+    late DateTime clock;
+
+    setUp(() {
+      clock = _now;
+      auth = DemoAuthRepository();
+      store = DemoInspectionDispatchStore.prototype(now: clock);
+      inspections = InspectionDispatchRepository(
+        authRepository: auth,
+        demoStore: store,
+        now: () => clock,
+      );
+    });
+
+    tearDown(() async {
+      await inspections.dispose();
+      await auth.dispose();
+    });
+
+    test('both accounts see the same confirmed visit and frozen fee past every deadline', () async {
+      final customer = await _login(auth, DemoAuthRepository.customerEmail);
+      final client = await fixture.success(
+        inspections.loadState(userId: customer.id),
+      );
+      final request = client.requests.single;
+      final offer = client.offers.single;
+      final visit = client.visits.single;
+      final rate = store.maintenance.versions[offer.fee.rateVersionId]!;
+      expect(request.customerId, customer.id);
+      expect(request.applianceId, _applianceId(3));
+      expect(request.summary, startsWith('Sample: '));
+      expect(request.status, InspectionRequestStatus.confirmed);
+      expect(request.candidateOfferId, offer.id);
+      expect(offer.status, InspectionOfferStatus.accepted);
+      expect(offer.providerId, _acTwo);
+      expect(rate.providerId, _acTwo);
+      expect(rate.validAt(offer.createdAt), isTrue);
+      expect(offer.expiresAt.isBefore(clock), isTrue);
+      expect(offer.reservationUntil!.isBefore(clock), isTrue);
+      expect(visit.status, InspectionVisitStatus.confirmed);
+      expect(visit.requestId, request.id);
+      expect(visit.offerId, offer.id);
+      expect(visit.fee, InspectionFeeSnapshot.fromRate(rate));
+      expect(visit.fee.feeMinor, 27500);
+      expect(visit.fee.isSample, isTrue);
+      expect(visit.address, contains('not a real address'));
+      expect(client.events.map((event) => event.kind), [
+        'submitted',
+        'wave_started',
+        'sample_response',
+        'visit_confirmed',
+      ]);
+      final market = store.marketplace;
+      final claim = market.capacityClaims.values.single;
+      expect(claim.providerId, _acTwo);
+      expect(claim.source, DemoCapacitySource.inspectionVisit);
+      expect(claim.sourceId, visit.id);
+      expect(claim.token, visit.claimToken);
+      expect(claim.expiresAt, isNull);
+      expect(store.presence, isEmpty);
+      expect(market.canAcquireCapacity(_washerTwo, clock), isTrue);
+      expect(market.canAcquireCapacity(_acOne, clock), isTrue);
+      expect(market.hasPhysicalJob(_washerOne), isTrue);
+      expect(market.reviews, isEmpty);
+
+      clock = rate.validUntil.add(const Duration(days: 1));
+      final reloaded = await fixture.success(
+        inspections.loadState(userId: customer.id),
+      );
+      expect(reloaded.toJson(), {
+        ...client.toJson(),
+        'server_time': clock.toIso8601String(),
+      });
+      final technician = await _login(auth, 'ac2@salahly.demo');
+      final tech = await fixture.success(
+        inspections.loadState(userId: technician.id),
+      );
+      expect(tech.requests, isEmpty);
+      expect(tech.visits, [visit]);
+      expect(tech.offers, [offer]);
+      expect(tech.events.map((event) => event.kind), [
+        'offer_sent',
+        'sample_response',
+        'visit_confirmed',
+      ]);
+      expect(tech.events.first.offerId, offer.id);
+      expect(tech.events.last.visitId, visit.id);
+      expect(tech.presence, isNull);
+      expect(
+        await fixture.success(
+          inspections.respond(offer.id, userId: technician.id, accept: true),
+        ),
+        tech,
+      );
+      final cancelled = await fixture.success(
+        inspections.cancel(request.id, userId: technician.id),
+      );
+      expect(cancelled.visits.single.status, InspectionVisitStatus.cancelled);
+      expect(cancelled.visits.single.address, isNull);
+      expect(cancelled.visits.single.description, isNull);
+      expect(cancelled.events.last.kind, 'cancelled');
+      expect(market.canAcquireCapacity(_acTwo, clock), isTrue);
+      expect(
+        await fixture.success(
+          inspections.cancel(request.id, userId: technician.id),
+        ),
+        cancelled,
+      );
+      await _login(auth, DemoAuthRepository.customerEmail);
+      final replay = await fixture.success(
+        inspections.approve(request.id, offerId: offer.id, userId: customer.id),
+      );
+      expect(replay.visits.single.id, visit.id);
+      expect(replay.visits.single.status, InspectionVisitStatus.cancelled);
+      expect(replay.visits.single.address, visit.address);
+      expect(replay.events.map((event) => event.kind), [
+        ...client.events.map((event) => event.kind),
+        'cancelled',
+      ]);
+      expect(market.capacityClaims, isEmpty);
+    });
+
+    test('unrelated technicians, onboarding accounts and new customers start clean', () async {
+      final request = store.requests.values.single;
+      final newProvider = await _register(auth, UserRole.provider);
+      final newCustomer = await _register(auth, UserRole.customer);
+      for (final email in [
+        'ac1@salahly.demo',
+        DemoAuthRepository.providerEmail,
+        newProvider.email,
+        newCustomer.email,
+      ]) {
+        final account = await _login(auth, email);
+        expect(
+          await fixture.success(inspections.loadState(userId: account.id)),
+          InspectionDispatchState(serverTime: clock),
+        );
+        await fixture.failure(
+          inspections.cancel(request.id, userId: account.id),
+          'dispatch.errors.not_found',
+        );
+        await fixture.failure(
+          inspections.loadState(userId: _customerId),
+          'dispatch.errors.access',
+        );
+      }
+      expect(
+        store.visits.values.single.status,
+        InspectionVisitStatus.confirmed,
+      );
+      expect(store.presence, isEmpty);
+    });
+
+    test(
+      'a live repository cannot use the inspection prototype as a fallback',
+      () async {
+        final liveAuth = fixture.SessionAuth(demo: false);
+        final live = InspectionDispatchRepository(
+          authRepository: liveAuth,
+          demoStore: store,
+        );
+        addTearDown(() async {
+          await live.dispose();
+          await liveAuth.dispose();
+        });
+        expect(live.demoStore, isNull);
+        await fixture.failure(
+          live.loadState(userId: _customerId),
+          'dispatch.errors.unavailable',
+        );
       },
     );
   });
@@ -1691,6 +1880,7 @@ void main() {
       'default demo shares its graph and preserves changes across provider rebuilds',
       (tester) async {
         late _Composition current;
+        late InspectionDispatchRepository Function() inspections;
         late StateSetter rebuild;
         await tester.pumpWidget(
           StatefulBuilder(
@@ -1700,6 +1890,8 @@ void main() {
                 child: Builder(
                   builder: (context) {
                     current = _Composition.read(context);
+                    inspections = () =>
+                        context.read<InspectionDispatchRepository>();
                     return const SizedBox.shrink();
                   },
                 ),
@@ -1714,6 +1906,7 @@ void main() {
         late AppUser customer;
         late CustomerAppliance archived;
         late ServiceRequest cancelled;
+        late InspectionVisit cancelledVisit;
         late Map<String, Object?> after;
         // Repository futures use real async; pumping and rebuilding stay in the test zone.
         await tester.runAsync(() async {
@@ -1721,6 +1914,23 @@ void main() {
             initial.auth,
             DemoAuthRepository.customerEmail,
           );
+          // Opening the ordinary marketplace first must already see AC Two's slot taken.
+          expect(
+            initial.market.demoStore.capacityClaims[_acTwo]?.source,
+            DemoCapacitySource.inspectionVisit,
+          );
+          final dispatch = inspections();
+          expect(
+            dispatch.demoStore!.maintenance,
+            same(initial.maintenance.demoStore),
+          );
+          final visit = (await fixture.success(
+            dispatch.loadState(userId: customer.id),
+          )).visits.single;
+          cancelledVisit = (await fixture.success(
+            dispatch.cancel(visit.requestId, userId: customer.id),
+          )).visits.single;
+          expect(cancelledVisit.status, InspectionVisitStatus.cancelled);
           expect(
             (await fixture.success(
               initial.requests.loadRequests(userId: customer.id),
@@ -1833,6 +2043,13 @@ void main() {
             ),
             cancelled,
           );
+          expect(
+            (await fixture.success(
+              inspections().loadState(userId: customer.id),
+            )).visits,
+            [cancelledVisit],
+          );
+          expect(initial.market.demoStore.capacityClaims[_acTwo], isNull);
         });
         expect(_marketplaceSnapshot(current.requests.demoStore), after);
         expect(tester.takeException(), isNull);
@@ -1858,12 +2075,14 @@ void main() {
         );
         final before = _marketplaceSnapshot(store);
         late _Composition current;
+        late InspectionDispatchRepository inspections;
         Widget build() => StateWrapper(
           authRepository: auth,
           serviceRequestRepository: requests,
           child: Builder(
             builder: (context) {
               current = _Composition.read(context);
+              inspections = context.read<InspectionDispatchRepository>();
               return const SizedBox.shrink();
             },
           ),
@@ -1873,6 +2092,9 @@ void main() {
         final initial = current;
         expect(current.requests, same(requests));
         expect(current.requests.demoStore, same(store));
+        expect(inspections.demoStore!.marketplace, same(store));
+        expect(inspections.demoStore!.visits, isEmpty);
+        expect(inspections.demoStore!.offers, isEmpty);
         await tester.runAsync(() async {
           await _login(auth, DemoAuthRepository.customerEmail);
           expect(

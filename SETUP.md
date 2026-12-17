@@ -11,8 +11,235 @@ batched RPC exposes only biography, declared service areas and current verificat
 status for providers who quoted the current customer's request. It grants no table
 access and returns no phone, address, credential or storage paths. Historical
 participants who no longer have the customer role cannot use this projection.
-There is no avatar or review infrastructure: offers use initials and explicitly
-show reviews as unavailable, without invented ratings or review counts.
+The additive `202611210001_offer_reputation.sql` extends this projection with a
+consented public photo path and a genuine completed-booking rating average/count.
+No private request photos or verification documents are used as profile photos.
+The M8 matching weights are unchanged; these ratings are displayed on offers,
+not used to manufacture a recommendation score.
+
+### Customer offers and provider photos
+
+Tapping **My requests** opens the request's offers directly. Its shared summary is
+collapsed; **Open my request** still opens private details. Cards show the provider,
+photo or initials, actual rating/count or an explicit unavailable/no-reviews state,
+price, duration, and proposal, without hiding missing proposal text.
+
+Providers choose a photo in **Provider setup > About** and separately agree to
+publish it online. The app decodes and prepares a maximum-512px, at-most-1MiB PNG
+without source-file metadata. Information visible in the image is not redacted.
+The `provider-avatars` bucket is deliberately public: anyone with the public URL
+can view it. Never upload private documents, household photos or another person's
+information. Removing/replacing a photo clears its reference and attempts to
+delete the old object; deletion can be deferred by Storage errors, and previously
+downloaded/publicly cached copies cannot be recalled.
+
+Only the current owning customer can rate a genuinely completed booking, from
+1 to 5, after an explicit submission. A booking has at most one immutable rating;
+retrying the same rating is idempotent. No customer contact data is exposed in
+the offer's aggregate, and no synthetic ratings are pre-populated. Apply the
+whole new migration after AI assistance, then run `offer_reputation_rls.sql`.
+
+On November 21, 2026, this migration was applied to the linked synthetic test
+project `uqhykebllzrwmjddbnlg`. An authenticated hosted smoke check passed 22 checks,
+including actual PNG upload/public byte retrieval, photo consent and cross-owner
+denials, offer projection, and review permissions. Its temporary neutral test
+photo was removed and the previous avatar restored. It created no ratings or
+job transitions; real customer work/reviews were not fabricated.
+
+### Rule-based fraud screening
+
+Apply `202611270001_fraud_detection.sql` after offer reputation. The `fraud-scan`
+Edge Function calls a service-role-only SQL function. It evaluates three fixed
+patterns against server-recorded activity; no data is sent to a model or Python service.
+
+| Rule | What triggers a flag |
+| --- | --- |
+| `request_burst` | The same customer submits at least 5 distinct service requests within 10 minutes. |
+| `repeated_extreme_reviews` | The same customer gives the same provider three 1-star ratings or three 5-star ratings on distinct completed jobs within 24 hours. Opposite ratings are not combined. |
+| `rapid_five_star_job` | A 5-star review follows a job quoted at 60 minutes or more but recorded as completed within 5 minutes of acceptance. The timestamps measure app activity, not actual time on site. |
+
+1. Set `FRAUD_SCAN_SECRET` in **Edge Functions > Secrets** to 32 cryptographically random bytes encoded as 64 lowercase hex digits (e.g. `openssl rand -hex 32`). Never put this or the service-role key in Flutter's `.env`. Deploy with `supabase functions deploy fraud-scan` from this repository. Supabase supplies `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the function.
+2. Invoke `POST https://<project-ref>.supabase.co/functions/v1/fraud-scan` with `Authorization: Bearer <FRAUD_SCAN_SECRET>`. No body is required. The only success payload is `{"flags_created": N}`. A customer/provider JWT is not a scan credential.
+3. To run automatically, enable Supabase Cron and `pg_net`, and store the same secret in **Vault** as `fraud_scan_secret`. Run the following once as `postgres`, replacing the project URL. The job stores a Vault reference, not a credential. Monitor the HTTP response status as well as the Cron execution; queuing a request does not mean the scan succeeded.
+
+```sql
+select cron.schedule('salahly-fraud-scan', '*/15 * * * *', $job$
+  select net.http_post(
+    url := 'https://<project-ref>.supabase.co/functions/v1/fraud-scan',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization',
+      'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'fraud_scan_secret')),
+    body := '{}'::jsonb, timeout_milliseconds := 20000
+  );
+$job$);
+```
+
+Each run checks events in the preceding 24 hours, including earlier context for
+patterns that cross the scan boundary. A qualifying event creates at most one
+flag per rule, even on retries. After a gap longer than 24 hours, run
+`select public.scan_fraud_signals('<window-end UTC>'::timestamptz);` as `postgres`
+for each missed 24-hour window. A timeout or `503` is not a zero-result scan:
+the database may already have committed, and the same window is safe to retry.
+The scan is not enabled by migration alone.
+
+To review pending flags as a trusted database operator:
+
+```sql
+select rule_code, event_id, event_at, customer_id, provider_id, evidence
+from salahly_private.fraud_flags where dismissed_at is null
+order by detected_at desc, rule_code, event_id limit 50;
+```
+
+`event_id` identifies the request for `request_burst` and the reviewed job for
+the other rules. Evidence contains measurements, not review text, addresses,
+photos, or contact details. After investigating a false positive, an operator can
+set `dismissed_at` on that rule/event; rescans preserve the dismissal. Set an
+appropriate retention policy before using real accounts. Legitimate repeat work
+can match, and unlisted patterns go undetected. Thresholds change only through
+a SQL migration; the detector does not learn from dismissals. No flag changes a rating,
+booking, matching result, or account status.
+
+Local verification: `deno test supabase/functions/fraud-scan/handler_test.ts` and
+`node supabase/tests/run_local.mjs --deps "<external PostgreSQL npm prefix>" --through fraud --suite fraud_detection_rls.sql`.
+
+### Automatic repair estimates
+
+Automatic estimates reuse `202611170001_grounded_estimates.sql` after
+offer provider details. `preview_grounded_estimate` is an authenticated-customer,
+read-only RPC with four inputs: the matched category ID, appliance type, city and
+one repair scope. Photos, symptoms and street addresses never go to the pricing
+RPC. No new database migration is required. A brief typing pause triggers the
+lookup; changing the problem or city discards stale results. The matched work
+does not silently reclassify or publish the customer's request.
+
+The displayed estimate averages each distinct provider's published `(minimum +
+maximum) / 2` for that work in that city, rounding only the final result to the
+nearest piastre. It is neither the average amount paid for past repairs nor a
+binding quote. Inspection fees are excluded. The rate envelope, provider count
+and terms are shown separately. Supported work is washer drain service, washer
+pump replacement, AC cleaning and AC fan repair. Ambiguous or conflicting
+evidence, unsupported work and no valid local rates leave the price unavailable,
+without blocking posting. Demo numbers are synthetic; live mode never uses them.
+
+### Optional AI request assistance
+
+On November 20, 2026, the additive AI quota migration was applied to the linked
+test project `uqhykebllzrwmjddbnlg`, and `ai-diagnose` was deployed (ACTIVE, version 1).
+The initial smoke check without Gemini secrets returned `503` / `ai.errors.unavailable`.
+On November 28, 2026, `ai-diagnose` version 3 was deployed with both secrets present.
+One authenticated test with a generated image reached Gemini and received a provider
+server error (`503` / `ai.errors.provider_busy` from the Edge Function). No user
+photo was sent and no successful live classification or automatic retry was recorded.
+Version 4 was subsequently deployed and verified active without a live model call.
+It requests `LOW` thinking for `gemini-3.8-flash` to reduce drafting latency;
+other configured models keep their defaults. This does not guarantee a response time.
+The hosted test project was later switched to `gemini-3.5-flash-lite` after repeated
+provider server errors. This changes only the model used by the next explicit
+analysis, not the API key, billing settings, or the need for consent.
+
+The request form's problem section includes **About photo assistance**. After adding
+one JPEG/PNG and 10-1,000 characters of symptoms, the customer explicitly consents
+to sharing that selected photo and description with Google Gemini. The original
+attachment is not changed. On Android and iOS, JPEGs are decoded to at most a
+1024px edge and re-encoded from pixels as JPEG on a worker isolate; PNGs and
+web photos use the bounded, pixel-only PNG path (1280px edge). Animated images
+are not used for analysis. No source-file metadata is sent. Private information
+visible in pixels or typed text is not automatically redacted. No address, city,
+account fields, appliance record, or additional photo is sent by the client.
+
+Choosing the photo alone never sends it. The informed sharing action requests
+both the editable draft and a possible work match with one photo upload. The
+updated app requests `ai-diagnose?pricing=1`: the updated function returns a
+controlled `repair_scope` or `null`, never a model-generated price. Clients that
+do not request pricing still receive the original eight fields. If the deployed
+function is still v1, the app can conservatively match the factual text of its
+consented medium/high-confidence suggestion; it does not infer a repair from
+follow-up questions or override an explicit v2 abstention. Deploy the updated
+function and configure its server secrets for structured photo matching. Text-only
+estimates do not need Gemini or the Edge Function.
+
+The response is an editable suggestion, not a confirmed diagnosis. **Use this draft**
+updates the short summary, description and available suggested service; it never
+posts a request, sets a price, or authorizes work. The normal posting consent remains
+separate. Editing the problem, changing the selected photo, leaving this step or
+changing accounts invalidates pending results. Demo mode does not invoke AI or
+invent a diagnosis; manual requests work without the function or API key.
+
+Apply `202611200001_ai_assistance.sql` after the existing migrations. It adds one
+private quota row per participating profile and the service-only
+`consume_ai_assistance_quota` RPC. Valid attempts are limited atomically to five per
+one-minute window and twenty per 24-hour window, including provider failures.
+Only counts and window start times persist; application code does not store the
+photo, prompt, or result in this table. The limits are not a global spending cap:
+set provider billing limits and review wider abuse controls before public use.
+
+The Edge Function requires server-side **`GEMINI_API_KEY`** and **`GEMINI_MODEL`**.
+`supabase/functions/ai-diagnose/.env.example` contains placeholders, not usable keys.
+The model must support images and structured output; `gemini-3.5-flash-lite` is
+the current hosted example. Never add a Gemini key or service-role key to Flutter's `.env`,
+which is included in app assets. Supabase injects its own `SUPABASE_*` values into
+the hosted function; the service role is used only on the server for profile,
+catalog and quota operations.
+
+For the linked test project, review pending migrations before applying them:
+
+```powershell
+npx.cmd --yes --offline supabase@2.75.0 db push --linked --dry-run
+npx.cmd --yes --offline supabase@2.75.0 db push --linked
+npx.cmd --yes --offline supabase@2.75.0 functions deploy ai-diagnose --use-api
+```
+
+Set your key and supported model in Supabase Dashboard **Edge Functions > Secrets**,
+or use the CLI with a private server-only environment file:
+
+```powershell
+npx.cmd --yes --offline supabase@2.75.0 secrets set --env-file "<private Edge env file>"
+```
+
+Code deployment may precede key setup: without the two Gemini secrets the function
+returns a controlled unavailable response and the manual form remains usable.
+Gateway `verify_jwt` is disabled for handler-owned validation, including older CLI
+gateways. Every configured request is validated using Supabase `auth.getUser(token)`
+and the current database customer role; the anon key alone is not authentication.
+Do not remove those handler checks or expose the quota RPC to client roles.
+
+If AI is unavailable, distinguish the app limit (`rate_limited`) from Google's
+`provider_quota` and `provider_no_quota` (HTTP 429). Only the latter means Google
+explicitly reported a zero allowance; check the selected project's model quota
+in AI Studio. `provider_busy` means Gemini returned a server error: retry manually
+later, without changing the key. `provider_setup` indicates Google rejected the
+provider request or configuration. The Edge returns only fixed reason codes,
+never Google's raw message or project details. The manual draft remains usable.
+
+A timeout ends that attempt: there is no suggestion waiting to appear later.
+The client uses one 35-second deadline for session checks, photo preparation,
+upload and response handling; the Edge has a 25-second limit on the provider
+call. The client aborts the upload/response on expiry and ignores late results.
+It never resends automatically. A new attempt requires the customer's explicit
+resend action; continuing manually keeps the selected photo and typed description.
+Cancellation cannot recall content already sent or undo an incurred provider charge.
+
+An Android **“isn't responding”** dialog is different from this timeout: Android
+was unable to dispatch input. On a memory-constrained development PC, close unused
+apps or test on a physical Android device before repeatedly sending photos. An
+emulator display override can be undone with `adb shell wm size reset` followed by
+`adb shell wm density reset`; neither command clears app data.
+
+Handler validation and failure tests need no API key:
+
+```powershell
+npx.cmd --yes deno test --no-lock supabase/functions/ai-diagnose/handler_test.ts
+node supabase/tests/run_local.mjs --deps "<external PostgreSQL npm prefix>" --through ai --concurrency
+```
+
+Test the deployed function with authenticated synthetic customers after adding
+the secrets. Check invalid/missing sessions, provider rejection, consent, unknown
+categories, unclear images, Arabic/English output, quota errors and timeouts.
+Inspect model factuality, safety and language quality separately from deterministic
+schema tests. The handler only inspects image headers/dimensions; app decoding and
+re-encoding provide the normal client path. Prompt instructions are not a proven
+safety classifier. Explain the AI provider's processing/retention policy before
+using real household photos; infrastructure/provider logs are not covered by the
+application's no-persistence behavior.
 
 ```bash
 flutter pub get
@@ -78,6 +305,14 @@ completed work. These labelled records are synthetic ordinary-marketplace fixtur
 not evidence of real work, live dispatch, paid inspections or settled payments.
 They have no fake photo manifests, reviews or credential submissions.
 
+There is also a separate, clearly synthetic **confirmed AC inspection** linked to
+`ac2@salahly.demo`. Open **Arrange an inspection** as the demo customer or
+**Availability and inspection offers** as AC Two to see the same fee, booking
+and event history without typing a request (EGP 275 in the offline sample).
+AC Two's original offer remains
+readable under **Previous inspection offers** even after offer deadlines pass.
+This is not a completed visit or a payment, and does not keep technicians online.
+
 Only the standard `demo-customer` owns this inventory/history. New customer accounts
 start empty; ordinary providers remain pending/ineligible. The four sample appliance
 technicians share applicable Cairo quotes, jobs, rate cards and declared matching
@@ -117,6 +352,109 @@ assumptions, not measurements of real people. Ordinary demo providers can save
 private settings but cannot enable discovery without actual eligibility.
 
 ## 3. Live mode (real Supabase)
+
+### Prepared hosted test project
+
+On November 18, 2026, project `salhly` (`uqhykebllzrwmjddbnlg`) was linked and
+all ten migrations through `202611170001_grounded_estimates.sql` were applied.
+The ignored local `.env` selects `APP_MODE=live` with this project's URL and
+public anon key. Fully restart the app after changing mode. No admin key belongs
+in Flutter assets.
+
+The hosted fixtures are explicitly synthetic: two customers, five TEST-reviewed
+providers, one unverified provider, two appliances, four published rate cards,
+four service requests, six quotes, one ordinary booking awaiting customer
+confirmation, and one confirmed inspection booking. Confirmation is not evidence
+that an inspection happened. Provider names, bios, evidence, review notes and
+service terms say TEST; the uploaded image says TEST ONLY and is not a real
+qualification. No customer reviews, real work or payments are fabricated.
+
+Sign in as `salahly-test-customer@example.test`, or a provider such as
+`salahly-test-washer1@example.test` or `salahly-test-ac1@example.test`.
+Unique generated passwords for all eight accounts are stored only in the ignored
+local `supabase/.temp/hosted-test-accounts.json`. The synthetic accounts were
+confirmed through the server Auth API without sending mail. Ordinary signup and
+recovery email delivery still require separate SMTP/template checks.
+
+Washer and AC rates apply to `Cairo` and expire 30 days after publication. The
+washer drain average is EGP 362.50 (range EGP 250-475); AC cleaning is EGP 412.50
+(range EGP 300-525). These are test
+prices, not market evidence. Washer One's ordinary booking is physically free
+while awaiting confirmation. AC Two holds the confirmed inspection capacity;
+other eligible technicians can explicitly go online with a manual point to test
+fresh dispatch. Presence expires after 60 seconds; it is never kept alive by the seed.
+
+The repeatable fixture script is `supabase/scripts/seed_hosted_test.mjs`:
+
+```powershell
+node supabase/scripts/seed_hosted_test.mjs --help
+```
+
+It requires the exact project ref, explicit test-data confirmation and locally
+provided `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY` process variables.
+Never store the admin key in `.env`. Its `--verify` mode needs only the public
+key and local test-account state; it signs in and checks existing fixtures,
+owner access, cross-account privacy, private evidence, eligibility and estimates.
+`--configure-app` writes only the public URL/key and live mode after checks pass.
+It refuses account collisions and retains unrelated hosted data; it does not reset
+data, change Auth settings, deploy functions, or bypass the application write guards.
+
+#### Inspection walkthrough
+
+No seeding command is required to view the existing hosted AC example. Sign in
+with the matching role; passwords are in the ignored local test-account manifest.
+
+| Role and login | Open from Home | Already prepared |
+| --- | --- | --- |
+| Client: `salahly-test-customer@example.test` | **Arrange an inspection**; **My requests** for ordinary repairs | Confirmed EGP 225 AC inspection with fee and event history; two pending quotes on the TEST washer drain request. |
+| Technician: `salahly-test-ac2@example.test` | **Availability and inspection offers** | The same confirmed inspection and its accepted offer in **Previous inspection offers**. No need to go online. |
+| Technician: `salahly-test-washer1@example.test` | **Browse requests** or **My jobs** | Own washer quote and ordinary booking; not the technician on the seeded AC inspection. |
+
+Check the current records without creating an example. Node 20.6+ can load the
+project's public app key from the existing local `.env`:
+
+```powershell
+node --env-file=.env supabase/scripts/seed_hosted_test.mjs --project-ref uqhykebllzrwmjddbnlg --walkthrough status
+```
+
+For an **isolated, provisioned test project only**, an operator can prepare a
+washer walkthrough with one command instead of filling either role's form.
+Supply `SUPABASE_SERVICE_ROLE_KEY` **only to the operator process**, never to
+Flutter. The walkthrough uses it only to check that every Auth account has the
+server-controlled fixture tag before dispatch; all actions use the two fixture
+owners' normal sessions. It refuses mixed projects, busy accounts and expired
+rates rather than forcing eligibility, changing deadlines or clearing other work.
+
+```powershell
+node --env-file=.env supabase/scripts/seed_hosted_test.mjs --project-ref uqhykebllzrwmjddbnlg --confirm-test-data --walkthrough history
+```
+
+`history` records a TEST offer, fee approval and cancellation **on its own sample**.
+This leaves a visit and offer to inspect indefinitely without occupying Washer
+One's slot. Rerunning reuses the same record, including its cancellation.
+For interactive testing, replace `history` with `incoming` (refresh the open
+technician screen for a real 30-second invitation) or `fee` (refresh the customer
+screen for a fee awaiting approval for up to 90 seconds). There is no booking
+or keepalive in either timed mode. Reuse the printed `--run-id` with the same
+mode to see its current state without extending it. Finish or cancel any open
+test search in the client before starting another one. The `privacy` customer
+and unverified `pending` technician remain negative controls.
+
+PowerShell execution policy can block `npx.ps1`; use `npx.cmd`. This machine's
+working cached CLI is `npx.cmd --yes --offline supabase@2.75.0` (newer binary
+downloads initially failed). Its supported migration commands are:
+
+```powershell
+npx.cmd --yes --offline supabase@2.75.0 migration list --linked
+npx.cmd --yes --offline supabase@2.75.0 db push --linked --dry-run
+```
+
+Hosted verification passed through real Auth, PostgREST, Storage bytes and RPCs.
+The local PostgreSQL suites below remain separate simulations. Device UI, SMTP,
+full hosted concurrency, request-photo edge cases, payments and AI were not
+validated by this setup. No Edge Function was deployed.
+
+### Fresh project installation
 
 1. Create a project at [supabase.com](https://supabase.com/).
 2. Open **SQL Editor**, paste the entire contents of
@@ -162,11 +500,16 @@ private settings but cannot enable discovery without actual eligibility.
     [`supabase/migrations/202611160001_offer_provider_details.sql`](supabase/migrations/202611160001_offer_provider_details.sql)
     as `postgres`. It adds the request-owner-scoped professional projection described
     above. Its authorization checks are included in `quotes_and_jobs_rls.sql`.
-    Run all nine migrations in order. For a replay, use a maintenance/test window
-    and reapply the whole sequence through offer provider details. Partial older replay
+11. Run the entire
+    [`supabase/migrations/202611170001_grounded_estimates.sql`](supabase/migrations/202611170001_grounded_estimates.sql)
+    as `postgres`. It adds only the secured preview RPC, with no seed prices.
+    Follow it with `202611200001_ai_assistance.sql`, `202611210001_offer_reputation.sql`
+    then `202611270001_fraud_detection.sql` and `202611280001_request_photo_upload.sql`
+    in that order. For a replay, use a maintenance/test window
+    and reapply the whole sequence. Partial older replay
    fails closed rather than silently restoring unguarded ordinary job acquisition.
    Existing jobs, including legacy physical overlaps, remain unchanged.
-11. Verify database authorization by running
+12. Verify database authorization by running
     [`supabase/tests/foundation_rls.sql`](supabase/tests/foundation_rls.sql).
    Also run
    [`supabase/tests/provider_onboarding_rls.sql`](supabase/tests/provider_onboarding_rls.sql).
@@ -180,13 +523,16 @@ private settings but cannot enable discovery without actual eligibility.
     [`supabase/tests/maintenance_foundation_rls.sql`](supabase/tests/maintenance_foundation_rls.sql).
    Then run
      [`supabase/tests/inspection_dispatch_rls.sql`](supabase/tests/inspection_dispatch_rls.sql).
-   Finally run
-     [`supabase/tests/customer_appliance_requests_rls.sql`](supabase/tests/customer_appliance_requests_rls.sql).
-   All eight suites roll back their fixtures. Storage SQL fixtures do not upload real
+   Then run
+      [`supabase/tests/customer_appliance_requests_rls.sql`](supabase/tests/customer_appliance_requests_rls.sql).
+   Then run
+       [`supabase/tests/grounded_estimates_rls.sql`](supabase/tests/grounded_estimates_rls.sql).
+   Finish with `ai_assistance_rls.sql`, `offer_reputation_rls.sql`, `fraud_detection_rls.sql`, and `request_photo_upload.sql`.
+   All suites roll back their fixtures. Storage SQL fixtures do not upload real
    files or prove the hosted Storage API's behavior.
-12. In **Project Settings > API**, copy the project URL and the public
+13. In **Project Settings > API**, copy the project URL and the public
     publishable/anon key.
-13. Put them in `.env` and switch the mode:
+14. Put them in `.env` and switch the mode:
 
    ```dotenv
    APP_MODE=live
@@ -194,7 +540,7 @@ private settings but cannot enable discovery without actual eligibility.
    SUPABASE_ANON_KEY=YOUR-PUBLIC-KEY
    ```
 
-14. In **Authentication > Email Templates**, make the confirmation and recovery
+15. In **Authentication > Email Templates**, make the confirmation and recovery
    templates include the numeric `{{ .Token }}` so the in-app email-code screens
    work. The app verifies email codes, not deep links.
 
@@ -298,6 +644,16 @@ M6 request/photo APIs. Submitted details and photo references are immutable;
 M6 cancellation is idempotent `open` to `cancelled`, while M7 acceptance changes
 `open` to `assigned` transactionally. Cancellation
 retains history/photos and does not claim to delete personal data.
+
+**Photo upload fails but the draft remains:** apply the forward migration
+[`202611280001_request_photo_upload.sql`](supabase/migrations/202611280001_request_photo_upload.sql)
+to the affected database. Storage checks upload permission using the MIME type
+before the final byte count exists. Only that preliminary check may omit size;
+posting still requires finalized JPEG/PNG metadata and the matching measured size.
+Retry **Post request** on the same open draft after applying the migration. To post
+without the attachment instead, remove it under **Problem** and review/confirm
+again. Do not restart the app to recover an in-memory draft, make the bucket
+public, or turn off row-level security.
 
 Submission uses stable request and photo IDs, sequential uploads, and one
 transactional private-save RPC, followed by separate consented listing publication.
@@ -642,6 +998,37 @@ dart run flutter_native_splash:create --path=flutter_native_splash.yaml
 flutter run
 ```
 
+### Try an automatic estimate
+
+In a new request, enter **My washing machine won't drain the water.** If your
+profile city is Cairo, the estimate appears on Problem after a short typing pause;
+otherwise enter **Cairo** on Location. It remains visible on Review. No registered
+appliance, repair selection, or price button is required. In live mode you can
+also attach a photo, open **About photo assistance**, and explicitly agree to
+send the selected photo and symptoms. A successful match can show a price before
+you use the suggested draft. Posting is independent of estimates and AI consent.
+
+The envelope is the minimum of applicable provider minima through the maximum of
+their maxima for that same scope, in integer EGP minor units. These are alternatives,
+not a sum or package. Expand sources for published inclusions/exclusions, separate
+inspection fees, rate version/revision, publication time and expiry. No automatic
+inspection credit, appointment or repair approval occurs. Parts/additional work
+need a separately confirmed quote; no diagnosis is inferred from the description.
+
+Demo Cairo washer drain service averages **EGP 362.50**, with a range of
+EGP 250.00-475.00 across two synthetic providers,
+with separate EGP 200.00 and 225.00 inspection fees. Washer pump replacement is
+EGP 550.00-975.00; AC cleaning is EGP 300.00-525.00 and fan repair EGP 600.00-1025.00.
+These fixtures are not market accuracy evidence. Exact case-insensitive city-label
+matching is retained: a Cairo rate does not become an Arabic-city rate by aliasing.
+Live mode never falls back to these prices. Missing/expired/withdrawn rates or no
+eligible provider produce an unavailable result, while ordinary posting remains usable.
+
+Preview inputs and results are draft-local snapshots. Changing the city,
+category, appliance, description or photo invalidates them; late replies and revoked sessions
+cannot restore them. Pricing sends no description, address, photos, appliance ID,
+brand/model or private notes. No preview is saved as a quote or job.
+
 ## 7. Verify changes
 
 ```bash
@@ -656,13 +1043,20 @@ cluster. It accepts no remote DSN and never connects to an existing project. It
 runs fresh migrations, rollback suites, populated ordered migration replay, and
 optional independent-connection races. Every suite must emit its final PASS
 notice and end in ROLLBACK; row digests also verify rollback/replay preservation.
-The default run includes all nine migrations through offer provider details and
-all eight suites (`--through m11`). `--through m10` retains
+The default run includes all fourteen migrations and thirteen suites through
+the request photo upload fix (`--through photo-upload`). `--through fraud`
+preserves the fraud detection prefix; `--through reputation` preserves the offer
+reputation prefix; `--through ai` preserves the AI
+assistance prefix; `--through m12` preserves grounded estimates.
+`--through m11` retains the prior customer
+appliance/offer details prefix. `--through m10` retains
 inspection dispatch. `--through m9`, `--through m8`, `--through m7` and
-`--through m6` retain the earlier prefixes. This selector is not the deferred
-ratings/reviews roadmap milestone. `--concurrency` runs the original ten M7
+`--through m6` retain the earlier prefixes. `--concurrency` runs the original ten M7
 acceptance/lifecycle races, eight maintenance save/publication races and the
-inspection dispatch/capacity/lock-order schedules.
+inspection dispatch/capacity/lock-order schedules, AI quota races from the AI
+prefix onward, and overlapping fraud scans on the fraud prefix. Offer reputation's rollback suite tests completed-job
+authorization, immutable/idempotent reviews, actual aggregates, and Storage
+owner/path/type/size/consent rules; real hosted image-byte behavior is separate.
 Replay checks retain active/archived appliances, immutable versions, withdrawn
 cards, populated inspection records and original operation results, and reject
 hostile schema/policy drift. The runner first installs dispatch over genuine
@@ -673,7 +1067,7 @@ requires an existing `<OS temp>/kilo` parent directory. Example in PowerShell:
 
 ```powershell
 $deps = Join-Path $env:TEMP 'kilo/salahly-pg-verification'
-npm install --prefix "$deps" --ignore-scripts --no-audit --no-fund embedded-postgres@18.6.0-beta.19 pg@8.23.1
+npm install --prefix "$deps" --ignore-scripts --no-audit --no-fund embedded-postgres@18.7.0-beta.19 pg@8.23.1
 node supabase/tests/run_local.mjs --deps "$deps" --concurrency
 ```
 
@@ -689,7 +1083,7 @@ Run these checks against a dedicated Supabase test project configured in
 section 3, using synthetic customer/provider accounts. Demo and fake-transport
 tests do not verify hosted Auth, email delivery, or HTTP authorization.
 
-1. Run all nine migrations in order and all eight rollback-only RLS suites. Confirm
+1. Run the migrations in filename order and all rollback-only SQL suites. Confirm
    their final `PASS: all Salahly ...` notices, not just generic successful-query
    results. Repeat against the actual Storage schema before using real files.
 2. Sign up both roles with email confirmation enabled. Protected tabs must stay

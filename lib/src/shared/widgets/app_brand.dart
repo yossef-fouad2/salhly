@@ -2,7 +2,9 @@ import '../../imports/imports.dart';
 
 /// The wordmark is localized; the trade mark stays recognizable in either theme.
 class AppBrand extends StatelessWidget {
-  const AppBrand({super.key});
+  const AppBrand({super.key, this.textStyle});
+
+  final TextStyle? textStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -31,11 +33,13 @@ class AppBrand extends StatelessWidget {
             'app.name'.tr(context: context),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              color: cs.onSurface,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.8,
-            ),
+            style:
+                (textStyle ??
+                        Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.8,
+                        ))
+                    ?.copyWith(color: cs.onSurface),
           ),
         ),
       ],

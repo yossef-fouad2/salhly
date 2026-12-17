@@ -5,6 +5,7 @@ import '../../imports/imports.dart';
 import '../auth/bloc/session_bloc.dart';
 import '../requests/service_request_location_step.dart';
 import 'job_detail_cubit.dart';
+import 'job_review_card.dart';
 import 'marketplace_widgets.dart';
 
 class JobDetailPage extends StatelessWidget {
@@ -227,6 +228,12 @@ class _JobDetailView extends StatelessWidget {
                               ),
                             ),
                             SizedBox(height: AppSpacing.md),
+                            if (customerAccount &&
+                                customer &&
+                                job.status == JobStatus.completed) ...[
+                              const JobReviewCard(),
+                              SizedBox(height: AppSpacing.md),
+                            ],
                             if (customer) ...[
                               AppButton(
                                 key: const ValueKey('job-open-request'),

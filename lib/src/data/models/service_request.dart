@@ -37,10 +37,7 @@ final class RequestPhotoInput {
   final String extension;
   int get sizeBytes => bytes.length;
 
-  factory RequestPhotoInput.fromBytes(Uint8List bytes, {String? id}) {
-    if (bytes.isEmpty || bytes.length > maxBytes) {
-      throw const ServerFailure('requests.errors.photo_size');
-    }
+  static String? detectMimeType(Uint8List bytes) {
     final jpeg =
         bytes.length >= 3 &&
         bytes[0] == 0xff &&
@@ -51,7 +48,21 @@ final class RequestPhotoInput {
         bytes.length >= pngSignature.length &&
         Iterable<int>.generate(pngSignature.length)
             .every((i) => bytes[i] == pngSignature[i]);
-    if (!jpeg && !png) throw const ServerFailure('requests.errors.photo_type');
+    return jpeg
+        ? 'image/jpeg'
+        : png
+        ? 'image/png'
+        : null;
+  }
+
+  factory RequestPhotoInput.fromBytes(Uint8List bytes, {String? id}) {
+    if (bytes.isEmpty || bytes.length > maxBytes) {
+      throw const ServerFailure('requests.errors.photo_size');
+    }
+    final mimeType = detectMimeType(bytes);
+    if (mimeType == null) {
+      throw const ServerFailure('requests.errors.photo_type');
+    }
     final identifier = id ?? _newId();
     if (!_uuidV4.hasMatch(identifier)) {
       throw const ServerFailure('requests.errors.photos');
@@ -59,8 +70,8 @@ final class RequestPhotoInput {
     return RequestPhotoInput._(
       identifier,
       Uint8List.fromList(bytes).asUnmodifiableView(),
-      jpeg ? 'image/jpeg' : 'image/png',
-      jpeg ? 'jpg' : 'png',
+      mimeType,
+      mimeType == 'image/jpeg' ? 'jpg' : 'png',
     );
   }
 }

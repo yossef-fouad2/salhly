@@ -28,6 +28,8 @@ class AppButton extends StatelessWidget {
     this.isFullWidth = false,
     this.prefixIcon,
     this.suffixIcon,
+    this.labelStyle,
+    this.borderRadius,
   });
 
   final String label;
@@ -41,6 +43,8 @@ class AppButton extends StatelessWidget {
   final bool isFullWidth;
   final Widget? prefixIcon;
   final Widget? suffixIcon;
+  final TextStyle? labelStyle;
+  final BorderRadius? borderRadius;
 
   @override
   Widget build(BuildContext context) {
@@ -114,14 +118,18 @@ class AppButton extends StatelessWidget {
                   child: Text(
                     label,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: fontSize,
-                      fontWeight: FontWeight.w700,
-                      height: 1.3,
-                      color: isDisabled
-                          ? fg.withValues(alpha: 0.5)
-                          : textColor ?? fg,
-                    ),
+                    style:
+                        TextStyle(
+                              fontSize: fontSize,
+                              fontWeight: FontWeight.w700,
+                              height: 1.3,
+                            )
+                            .merge(labelStyle)
+                            .copyWith(
+                              color: isDisabled
+                                  ? fg.withValues(alpha: 0.5)
+                                  : textColor ?? fg,
+                            ),
                   ),
                 ),
                 if (suffixIcon != null) ...[
@@ -174,11 +182,11 @@ class AppButton extends StatelessWidget {
               ),
               shape: border != null
                   ? RoundedRectangleBorder(
-                      borderRadius: AppBorders.button,
+                      borderRadius: borderRadius ?? AppBorders.button,
                       side: border,
                     )
-                  : const RoundedRectangleBorder(
-                      borderRadius: AppBorders.button,
+                  : RoundedRectangleBorder(
+                      borderRadius: borderRadius ?? AppBorders.button,
                     ),
             ),
             child: child,

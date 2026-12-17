@@ -1,4 +1,5 @@
-import 'package:easy_localization/easy_localization.dart';
+// Customer design guidance: Unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
+import 'package:easy_localization/easy_localization.dart' hide TextDirection;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -12,10 +13,10 @@ import 'package:salahly/src/shared/motion/app_motion.dart';
 import 'package:salahly/src/shared/motion/pressable_scale.dart';
 import 'package:salahly/src/shared/motion/staggered_entrance.dart';
 import 'package:salahly/src/shared/widgets/app_button.dart';
-import 'package:salahly/src/shared/widgets/app_card.dart';
 import 'package:salahly/src/shared/widgets/app_empty_state.dart';
 import 'package:salahly/src/shared/widgets/app_loading.dart';
 import 'package:salahly/src/shared/widgets/app_text_field.dart';
+import 'package:salahly/src/shared/widgets/customer_surface.dart';
 import 'package:salahly/src/theme/theme_constants.dart';
 import 'package:salahly/src/ui/auth/bloc/session_bloc.dart';
 import 'package:salahly/src/ui/home/home_cubit.dart';
@@ -31,7 +32,9 @@ class HomePage extends StatelessWidget {
     return BlocProvider(
       key: ValueKey(user.id),
       create: (context) => HomeCubit(context.read<CatalogRepository>())..load(),
-      child: _HomeView(user: user),
+      child: user.role == UserRole.customer
+          ? CustomerSurface(child: _HomeView(user: user))
+          : _HomeView(user: user),
     );
   }
 }
@@ -74,6 +77,10 @@ class _HomeViewState extends State<_HomeView> {
   Widget build(BuildContext context) {
     final user = widget.user;
     final isProvider = user.role == UserRole.provider;
+    final isolateName =
+        !isProvider &&
+        (Directionality.of(context) == TextDirection.rtl ||
+            Bidi.detectRtlDirectionality(user.name));
     return RefreshIndicator(
       onRefresh: context.read<HomeCubit>().load,
       child: SingleChildScrollView(
@@ -91,9 +98,16 @@ class _HomeViewState extends State<_HomeView> {
                     alignment: WrapAlignment.spaceBetween,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: AppSpacing.sm,
+                    runSpacing: isProvider ? 0 : AppSpacing.sm,
                     children: [
                       Text(
-                        'home.greeting'.tr(namedArgs: {'name': user.name}),
+                        'home.greeting'.tr(
+                          namedArgs: {
+                            'name': isolateName
+                                ? '\u2068${user.name}\u2069'
+                                : user.name,
+                          },
+                        ),
                         style: context.textTheme.bodyMedium?.copyWith(
                           color: context.colors.onSurfaceVariant,
                         ),
@@ -124,17 +138,18 @@ class _HomeViewState extends State<_HomeView> {
                     ),
                     SizedBox(height: AppSpacing.lg),
                   ],
-                  _DiscoveryCard(
-                    isProvider: isProvider,
-                    onPressed: isProvider
-                        ? () => context.pushNamed(
-                            AppRouteNames.providerOnboarding,
-                          )
-                        : () => context.pushNamed(
-                            AppRouteNames.createServiceRequest,
-                          ),
-                    onBrowse: isProvider ? null : _browseServices,
-                  ),
+                  if (isProvider)
+                    _DiscoveryCard(
+                      isProvider: true,
+                      onPressed: () =>
+                          context.pushNamed(AppRouteNames.providerOnboarding),
+                    )
+                  else
+                    _CustomerRequestPanel(
+                      onPressed: () =>
+                          context.pushNamed(AppRouteNames.createServiceRequest),
+                      onBrowse: _browseServices,
+                    ),
                   if (!isProvider) ...[
                     SizedBox(height: AppSpacing.xl),
                     Semantics(
@@ -145,7 +160,7 @@ class _HomeViewState extends State<_HomeView> {
                       ),
                     ),
                     SizedBox(height: AppSpacing.md),
-                    const _HomeManagementGrid(),
+                    const _HomeManagementLinks(),
                   ],
                   if (isProvider) ...[
                     SizedBox(height: AppSpacing.md),
@@ -256,7 +271,11 @@ class _HomeViewState extends State<_HomeView> {
                       if (state.categories.isEmpty) {
                         return AppEmptyState(
                           icon: Icons.home_repair_service_outlined,
-                          title: 'home.no_categories'.tr(context: context),
+                          title:
+                              (isProvider
+                                      ? 'home.no_categories'
+                                      : 'home.customer_no_categories')
+                                  .tr(context: context),
                           actionLabel: 'common.retry'.tr(context: context),
                           onAction: context.read<HomeCubit>().load,
                         );
@@ -269,16 +288,25 @@ class _HomeViewState extends State<_HomeView> {
                             if (categories.isEmpty) {
                               return AppEmptyState(
                                 icon: Icons.search_off,
-                                title: 'home.no_results'.tr(context: context),
+                                title:
+                                    (isProvider
+                                            ? 'home.no_results'
+                                            : 'home.customer_no_results')
+                                        .tr(context: context),
                               );
                             }
                             final textScale =
                                 MediaQuery.textScalerOf(context).scale(16) / 16;
-                            final columns =
+                            final providerColumns =
                                 textScale > 1.4 || constraints.maxWidth < 260
                                 ? 1
                                 : constraints.maxWidth >= 680
                                 ? 3
+                                : 2;
+                            final columns = isProvider
+                                ? providerColumns
+                                : textScale > 1.4 || constraints.maxWidth < 600
+                                ? 1
                                 : 2;
                             final width =
                                 (constraints.maxWidth -
@@ -295,7 +323,10 @@ class _HomeViewState extends State<_HomeView> {
                                     width: width,
                                     child: EntranceItem(
                                       index: index,
-                                      child: _CategoryCard(category: category),
+                                      child: _CategoryCard(
+                                        category: category,
+                                        customerStyle: !isProvider,
+                                      ),
                                     ),
                                   ),
                               ],
@@ -382,8 +413,8 @@ class _HomeViewState extends State<_HomeView> {
   }
 }
 
-class _HomeManagementGrid extends StatelessWidget {
-  const _HomeManagementGrid();
+class _HomeManagementLinks extends StatelessWidget {
+  const _HomeManagementLinks();
 
   static const _destinations = [
     (
@@ -418,105 +449,171 @@ class _HomeManagementGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cards = [
-      for (final destination in _destinations)
-        Semantics(
-          key: ValueKey(destination.key),
-          button: true,
-          child: AppCard(
-            onTap: () => context.pushNamed(destination.route),
-            padding: EdgeInsets.all(AppSpacing.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: context.colors.primaryContainer,
-                        borderRadius: AppBorders.md,
-                      ),
-                      child: Padding(
-                        padding: EdgeInsets.all(AppSpacing.sm),
-                        child: Icon(
-                          destination.icon,
-                          color: context.colors.onPrimaryContainer,
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    ExcludeSemantics(
-                      child: Icon(
-                        Icons.arrow_forward_rounded,
-                        size: 18,
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (final (index, destination) in _destinations.indexed) ...[
+            if (index > 0)
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 52,
+                endIndent: 16,
+                color: context.colors.outlineVariant,
+              ),
+            InkWell(
+              key: ValueKey(destination.key),
+              onTap: () => context.pushNamed(destination.route),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 64),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        destination.icon,
+                        size: 20,
                         color: context.colors.onSurfaceVariant,
                       ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: AppSpacing.ms),
-                Text(
-                  destination.title.tr(),
-                  style: context.textTheme.titleMedium,
-                ),
-                SizedBox(height: AppSpacing.xs),
-                Text(
-                  destination.description.tr(),
-                  style: context.textTheme.bodySmall?.copyWith(
-                    color: context.colors.onSurfaceVariant,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              destination.title.tr(),
+                              style: context.textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              destination.description.tr(),
+                              style: context.textTheme.bodySmall?.copyWith(
+                                color: context.colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      ExcludeSemantics(
+                        child: Icon(
+                          Icons.arrow_forward_rounded,
+                          size: 18,
+                          color: context.colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-        if (constraints.maxWidth < 280 || textScale > 1.4) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (index, card) in cards.indexed) ...[
-                if (index > 0) SizedBox(height: AppSpacing.ms),
-                card,
-              ],
-            ],
-          );
-        }
-        return Column(
-          children: [
-            for (var index = 0; index < cards.length; index += 2) ...[
-              if (index > 0) SizedBox(height: AppSpacing.ms),
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: cards[index]),
-                    SizedBox(width: AppSpacing.ms),
-                    Expanded(child: cards[index + 1]),
-                  ],
-                ),
               ),
-            ],
+            ),
           ],
-        );
-      },
+        ],
+      ),
     );
   }
 }
 
-class _DiscoveryCard extends StatelessWidget {
-  const _DiscoveryCard({
-    required this.isProvider,
+class _CustomerRequestPanel extends StatelessWidget {
+  const _CustomerRequestPanel({
     required this.onPressed,
-    this.onBrowse,
+    required this.onBrowse,
   });
+
+  final VoidCallback onPressed;
+  final VoidCallback onBrowse;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.home_repair_service_outlined,
+                size: 20,
+                color: context.colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'home.discovery_label'.tr(),
+                  style: context.textTheme.labelMedium?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Semantics(
+            header: true,
+            child: Text(
+              'home.discovery_title'.tr(),
+              style: context.textTheme.headlineSmall?.copyWith(
+                fontSize: 24,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'home.customer_subtitle'.tr(),
+            style: context.textTheme.bodyMedium?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              AppButton(
+                key: const ValueKey('home-request-service'),
+                label: 'requests.new_request'.tr(),
+                color: AppPalettes.amber,
+                textColor: AppPalettes.ink,
+                height: ButtonSize.small,
+                labelStyle: CustomerSurface.actionStyle(context),
+                borderRadius: const BorderRadius.all(Radius.circular(8)),
+                suffixIcon: const Icon(
+                  Icons.arrow_forward_rounded,
+                  size: 18,
+                  color: AppPalettes.ink,
+                ),
+                onPressed: onPressed,
+              ),
+              TextButton(
+                key: const ValueKey('home-explore-services'),
+                onPressed: onBrowse,
+                child: Text(
+                  'home.browse_services'.tr(),
+                  style: CustomerSurface.actionStyle(context),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _DiscoveryCard extends StatelessWidget {
+  const _DiscoveryCard({required this.isProvider, required this.onPressed});
 
   final bool isProvider;
   final VoidCallback onPressed;
-  final VoidCallback? onBrowse;
 
   @override
   Widget build(BuildContext context) {
@@ -573,7 +670,7 @@ class _DiscoveryCard extends StatelessWidget {
                               .tr(),
                           style: context.textTheme.labelSmall?.copyWith(
                             color: AppPalettes.amber,
-                            letterSpacing: 1.3,
+                            letterSpacing: isProvider ? 1.3 : 0,
                           ),
                         ),
                       ),
@@ -605,15 +702,6 @@ class _DiscoveryCard extends StatelessWidget {
                     ),
                   ),
                   SizedBox(height: AppSpacing.lg),
-                  if (!isProvider) ...[
-                    Text(
-                      'home.discovery_card_body'.tr(),
-                      style: context.textTheme.bodyMedium?.copyWith(
-                        color: AppPalettes.onInk,
-                      ),
-                    ),
-                    SizedBox(height: AppSpacing.ms),
-                  ],
                   Wrap(
                     spacing: AppSpacing.sm,
                     runSpacing: AppSpacing.sm,
@@ -640,15 +728,6 @@ class _DiscoveryCard extends StatelessWidget {
                         ),
                         onPressed: onPressed,
                       ),
-                      if (onBrowse != null)
-                        TextButton(
-                          key: const ValueKey('home-explore-services'),
-                          onPressed: onBrowse,
-                          style: TextButton.styleFrom(
-                            foregroundColor: AppPalettes.onInk,
-                          ),
-                          child: Text('home.browse_services'.tr()),
-                        ),
                     ],
                   ),
                 ],
@@ -662,24 +741,82 @@ class _DiscoveryCard extends StatelessWidget {
 }
 
 class _CategoryCard extends StatelessWidget {
-  const _CategoryCard({required this.category});
+  const _CategoryCard({required this.category, this.customerStyle = false});
 
   final ServiceCategory category;
+  final bool customerStyle;
 
   @override
   Widget build(BuildContext context) {
     final language = context.locale.languageCode;
-    final (iconBackground, iconColor) = switch (category.iconKey) {
-      'electrical' || 'carpentry' => (
-        context.appColors.warningContainer!,
-        context.appColors.onWarningContainer!,
-      ),
-      'painting' => (
-        context.appColors.successContainer!,
-        context.appColors.onSuccessContainer!,
-      ),
-      _ => (context.colors.primaryContainer, context.colors.onPrimaryContainer),
-    };
+    if (customerStyle) {
+      return PressableScale(
+        builder: (statesController) => Card(
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            statesController: statesController,
+            onTap: () => _showDetails(context),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    _categoryIcon(category.iconKey, outlined: true),
+                    size: 20,
+                    color: context.colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          category.name(language),
+                          style: context.textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          category.description(language),
+                          style: context.textTheme.bodySmall?.copyWith(
+                            color: context.colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  ExcludeSemantics(
+                    child: Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 18,
+                      color: context.colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    final (iconBackground, iconColor) = customerStyle
+        ? (context.colors.surfaceContainerLow, context.colors.onSurfaceVariant)
+        : switch (category.iconKey) {
+            'electrical' || 'carpentry' => (
+              context.appColors.warningContainer!,
+              context.appColors.onWarningContainer!,
+            ),
+            'painting' => (
+              context.appColors.successContainer!,
+              context.appColors.onSuccessContainer!,
+            ),
+            _ => (
+              context.colors.primaryContainer,
+              context.colors.onPrimaryContainer,
+            ),
+          };
     return PressableScale(
       builder: (statesController) => Card(
         child: InkWell(
@@ -701,9 +838,9 @@ class _CategoryCard extends StatelessWidget {
                       borderRadius: AppBorders.lg,
                     ),
                     child: Icon(
-                      _categoryIcon(category.iconKey),
+                      _categoryIcon(category.iconKey, outlined: customerStyle),
                       color: iconColor,
-                      size: 27,
+                      size: customerStyle ? 24 : 27,
                     ),
                   ),
                   SizedBox(height: AppSpacing.ms),
@@ -732,28 +869,82 @@ class _CategoryCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(
-                  _categoryIcon(category.iconKey),
-                  color: context.colors.primary,
-                ),
-                SizedBox(height: AppSpacing.md),
-                Text(
-                  category.name(context.locale.languageCode),
-                  style: context.textTheme.headlineSmall,
-                ),
+                if (customerStyle)
+                  Row(
+                    children: [
+                      Icon(
+                        _categoryIcon(category.iconKey, outlined: true),
+                        size: 20,
+                        color: context.colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          category.name(context.locale.languageCode),
+                          style: context.textTheme.headlineSmall?.copyWith(
+                            fontSize: 24,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  Icon(
+                    _categoryIcon(category.iconKey),
+                    color: context.colors.primary,
+                  ),
+                  SizedBox(height: AppSpacing.md),
+                  Text(
+                    category.name(context.locale.languageCode),
+                    style: context.textTheme.headlineSmall,
+                  ),
+                ],
                 SizedBox(height: AppSpacing.ms),
                 Text(category.description(context.locale.languageCode)),
                 SizedBox(height: AppSpacing.lg),
-                Text(
-                  'home.category_soon'.tr(),
-                  style: context.textTheme.bodyMedium?.copyWith(
-                    color: context.colors.onSurfaceVariant,
+                if (customerStyle)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: context.colors.surfaceContainerLow,
+                      borderRadius: const BorderRadius.all(Radius.circular(8)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'home.request_note_title'.tr(),
+                            style: context.textTheme.labelLarge,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'home.category_soon'.tr(),
+                            style: context.textTheme.bodySmall?.copyWith(
+                              color: context.colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  Text(
+                    'home.category_soon'.tr(),
+                    style: context.textTheme.bodyMedium?.copyWith(
+                      color: context.colors.onSurfaceVariant,
+                    ),
                   ),
-                ),
                 SizedBox(height: AppSpacing.lg),
                 AppButton(
                   label: 'common.close'.tr(),
                   variant: ButtonVariant.ghost,
+                  labelStyle: customerStyle
+                      ? CustomerSurface.actionStyle(context)
+                      : null,
+                  borderRadius: customerStyle
+                      ? const BorderRadius.all(Radius.circular(8))
+                      : null,
                   onPressed: () => Navigator.of(sheetContext).pop(),
                 ),
                 if (context.read<SessionBloc>().state.user?.role ==
@@ -762,6 +953,12 @@ class _CategoryCard extends StatelessWidget {
                   AppButton(
                     label: 'requests.request_service'.tr(),
                     isFullWidth: true,
+                    labelStyle: customerStyle
+                        ? CustomerSurface.actionStyle(context)
+                        : null,
+                    borderRadius: customerStyle
+                        ? const BorderRadius.all(Radius.circular(8))
+                        : null,
                     onPressed: () {
                       Navigator.of(sheetContext).pop();
                       context.pushNamed(
@@ -780,11 +977,12 @@ class _CategoryCard extends StatelessWidget {
   }
 }
 
-IconData _categoryIcon(String key) => switch (key) {
-  'plumbing' => Icons.plumbing,
-  'electrical' => Icons.electrical_services,
+IconData _categoryIcon(String key, {bool outlined = false}) => switch (key) {
+  'plumbing' => outlined ? Icons.plumbing_outlined : Icons.plumbing,
+  'electrical' =>
+    outlined ? Icons.electrical_services_outlined : Icons.electrical_services,
   'carpentry' => Icons.handyman_outlined,
-  'air_conditioning' => Icons.ac_unit,
+  'air_conditioning' => outlined ? Icons.ac_unit_outlined : Icons.ac_unit,
   'appliance_repair' => Icons.kitchen_outlined,
   'painting' => Icons.format_paint_outlined,
   _ => Icons.home_repair_service_outlined,

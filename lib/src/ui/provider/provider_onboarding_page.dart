@@ -117,17 +117,14 @@ class _ProviderOnboardingViewState extends State<_ProviderOnboardingView> {
         editable: cubit.state.profile?.canEdit ?? false,
         canSubmit: cubit.state.profile?.canSubmit ?? false,
         error: cubit.state.errorMessage,
+        busy: cubit.state.isBusy,
+        writing: cubit.state.isWriting,
       ),
     );
     final cubit = context.read<ProviderOnboardingCubit>();
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final busy =
-        _finishingWithoutCertificate ||
-        view.operation != ProviderOperation.idle;
-    final writing =
-        _finishingWithoutCertificate ||
-        view.operation == ProviderOperation.saving ||
-        view.operation == ProviderOperation.submitting;
+    final busy = _finishingWithoutCertificate || view.busy;
+    final writing = _finishingWithoutCertificate || view.writing;
     final primaryLabel = view.step < 2
         ? 'provider.continue'
         : view.canSubmit

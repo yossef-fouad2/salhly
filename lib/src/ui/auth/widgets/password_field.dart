@@ -46,11 +46,15 @@ class _PasswordFieldState extends State<PasswordField> {
         else
           AutofillHints.password,
       ],
-      prefixIcon: const Icon(Icons.lock_outline),
       suffixIcon: IconButton(
-        tooltip: (_obscure ? 'auth.show_password' : 'auth.hide_password').tr(),
-        onPressed: widget.enabled ? () => setState(() => _obscure = !_obscure) : null,
-        icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+        tooltip: (_obscure ? 'auth.show_password' : 'auth.hide_password').tr(
+          context: context,
+        ),
+        onPressed: widget.enabled
+            ? () => setState(() => _obscure = !_obscure)
+            : null,
+        iconSize: 20,
+        icon: Icon(_obscure ? CupertinoIcons.eye : CupertinoIcons.eye_slash),
       ),
     );
   }

@@ -567,8 +567,18 @@ values ('provider-verification', 'provider-verification', false, 5242880, array[
 on conflict (id) do update set name = excluded.name, public = false,
   file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
-alter table storage.objects enable row level security;
-alter table storage.buckets enable row level security;
+-- Hosted Storage owns these tables and already enables RLS. Its owner-only
+-- ALTERs are unavailable to postgres; fail closed if that prerequisite drifts.
+do $storage_rls_guard$
+begin
+  if (select pg_catalog.count(*) from pg_catalog.pg_class c
+      join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'storage' and c.relname in ('objects', 'buckets')
+        and c.relrowsecurity) <> 2 then
+    raise exception 'Storage objects and buckets must already have RLS enabled.';
+  end if;
+end;
+$storage_rls_guard$;
 
 -- Other buckets' policies/ACLs are left alone. RESTRICTIVE guards are ANDed
 -- with ALL permissive policies, including pre-existing broad/public policies.

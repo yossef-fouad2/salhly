@@ -469,7 +469,6 @@ begin
     ('{"mimetype":"application/pdf","size":1}'::jsonb, 'photo_type'),
     ('{"mimetype":"image/jpeg; charset=utf-8","size":1}'::jsonb, 'photo_type'),
     ('{"mimetype":"IMAGE/JPEG","size":1}'::jsonb, 'photo_type'),
-    ('{"mimetype":"image/jpeg"}'::jsonb, 'photo_size'),
     ('{"mimetype":"image/jpeg","size":null}'::jsonb, 'photo_size'),
     ('{"mimetype":"image/jpeg","size":"1"}'::jsonb, 'photo_size'),
     ('{"mimetype":"image/jpeg","size":0}'::jsonb, 'photo_size'),

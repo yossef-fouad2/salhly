@@ -254,16 +254,25 @@ class _CustomerQuotesViewState extends State<_CustomerQuotesView> {
                             book.requestStatus == ServiceRequestStatus.open)
                           const _PublishListingForm(),
                         if (book?.listing != null) ...[
-                          Text(
-                            'marketplace.shared_listing'.tr(),
-                            style: context.textTheme.titleLarge,
-                          ),
-                          SizedBox(height: AppSpacing.md),
-                          MarketplaceListingCard(listing: book!.listing!),
-                          SizedBox(height: AppSpacing.sm),
-                          Text(
-                            'marketplace.published_privacy'.tr(),
-                            style: context.textTheme.bodySmall,
+                          ExpansionTile(
+                            key: PageStorageKey(
+                              'offer-request-summary-${widget.userId}-${widget.requestId}',
+                            ),
+                            tilePadding: EdgeInsets.zero,
+                            title: Text(
+                              book!.listing!.summary,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text('marketplace.shared_listing'.tr()),
+                            children: [
+                              MarketplaceListingCard(listing: book.listing!),
+                              SizedBox(height: AppSpacing.sm),
+                              Text(
+                                'marketplace.published_privacy'.tr(),
+                                style: context.textTheme.bodySmall,
+                              ),
+                            ],
                           ),
                           SizedBox(height: AppSpacing.lg),
                         ],

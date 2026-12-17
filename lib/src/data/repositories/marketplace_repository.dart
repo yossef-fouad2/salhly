@@ -10,6 +10,7 @@ import '../../utils/typedefs.dart';
 import '../models/auth_session.dart';
 import '../models/marketplace.dart';
 import '../models/offer_provider.dart';
+import '../models/provider_avatar.dart';
 import '../models/service_request.dart';
 import '../models/user_model.dart';
 import 'auth_repository.dart';
@@ -65,6 +66,7 @@ class MarketplaceRepository {
     'marketplace.errors.amount',
     'marketplace.errors.duration',
     'marketplace.errors.notes',
+    'marketplace.errors.rating',
     'marketplace.errors.currency',
     'marketplace.errors.conflict',
     'marketplace.errors.status',
@@ -226,15 +228,7 @@ class MarketplaceRepository {
                     quote.requestId == requestId && quote.providerId == id,
               ) &&
               _demo.providers[id] != null)
-            OfferProvider(
-              id: id,
-              bio: '',
-              serviceAreas: List.unmodifiable(
-                _demo.providers[id]!.serviceAreas,
-              ),
-              verified: _demo.providers[id]!.verified,
-              sample: DemoMarketplaceStore.sampleOfferAmounts.containsKey(id),
-            ),
+            _demoOfferProvider(id),
       ];
     }
     for (final id in providerIds) {
@@ -244,9 +238,30 @@ class MarketplaceRepository {
       'p_request_id': requestId,
       'p_provider_ids': providerIds.toList(),
     }, check);
-    final profiles = (json['items'] as List)
-        .map((item) => OfferProvider.fromJson(item as Map<String, dynamic>))
-        .toList();
+    final profiles = (json['items'] as List).map((item) {
+      final data = item as Map<String, dynamic>;
+      final avatarPath = data['avatar_path'] as String?;
+      final providerId = data['provider_id'] as String;
+      if (avatarPath != null &&
+          !RegExp('^${RegExp.escape(providerId)}/[0-9a-f]{32}\\.(jpg|png)\$')
+              .hasMatch(avatarPath)) {
+        throw const ServerFailure('marketplace.errors.invalid');
+      }
+      final profile = OfferProvider.fromJson(
+        data,
+        avatarUrl: avatarPath == null
+            ? null
+            : _client!.storage
+                  .from(ProviderAvatar.bucket)
+                  .getPublicUrl(avatarPath),
+      );
+      if ((profile.reviewCount ?? 0) < 0 ||
+          (profile.averageRating != null && !profile.hasRating) ||
+          ((profile.reviewCount ?? 0) > 0 && !profile.hasRating)) {
+        throw const ServerFailure('marketplace.errors.invalid');
+      }
+      return profile;
+    }).toList();
     if (profiles.any((profile) => !providerIds.contains(profile.id)) ||
         profiles.map((profile) => profile.id).toSet().length !=
             profiles.length) {
@@ -254,6 +269,29 @@ class MarketplaceRepository {
     }
     return profiles;
   });
+
+  OfferProvider _demoOfferProvider(String providerId) {
+    final ratings = [
+      for (final review in _demo.reviews.entries)
+        if (_demo.jobs[review.key]?.providerId == providerId &&
+            _demo.jobs[review.key]?.status == JobStatus.completed)
+          review.value,
+    ];
+    return OfferProvider(
+      id: providerId,
+      bio: '',
+      serviceAreas: List.unmodifiable(
+        _demo.providers[providerId]!.serviceAreas,
+      ),
+      verified: _demo.providers[providerId]!.verified,
+      sample: DemoMarketplaceStore.sampleOfferAmounts.containsKey(providerId),
+      avatarBytes: _demo.avatars[providerId]?.bytes,
+      reviewCount: ratings.length,
+      averageRating: ratings.isEmpty
+          ? null
+          : ratings.reduce((a, b) => a + b) / ratings.length,
+    );
+  }
 
   FutureEither<MarketplaceListing> publishListing(
     String requestId, {
@@ -764,6 +802,75 @@ class MarketplaceRepository {
         if (isDemo) return _demoJob(jobId, user);
         return _getJob(jobId, user, check);
       });
+
+  FutureEither<int?> loadJobReview(String jobId, {required String userId}) =>
+      _withActor(userId, null, (user, check) async {
+        _id(jobId);
+        if (isDemo) {
+          _demoJob(jobId, user);
+          return _demo.reviews[jobId];
+        }
+        return _reviewRating(
+          await _rpc('get_service_job_review', {'p_job_id': jobId}, check),
+        );
+      });
+
+  FutureEither<int> submitJobReview(
+    String jobId, {
+    required String userId,
+    required int rating,
+  }) => _withActor(userId, UserRole.customer, (user, check) async {
+    _id(jobId);
+    if (rating < 1 || rating > 5) {
+      throw const ServerFailure('marketplace.errors.rating');
+    }
+    if (isDemo) {
+      final job = _demoJob(jobId, user);
+      if (job.customerId != userId) {
+        throw const ServerFailure('marketplace.errors.access');
+      }
+      if (job.status != JobStatus.completed) {
+        throw const ServerFailure('marketplace.errors.status');
+      }
+      final existing = _demo.reviews[jobId];
+      if (existing != null && existing != rating) {
+        throw const ServerFailure('marketplace.errors.conflict');
+      }
+      _demo.reviews[jobId] = rating;
+      return rating;
+    }
+    return _mutate(
+      key: '$userId/job/$jobId',
+      name: 'submit_service_job_review',
+      params: {'p_job_id': jobId, 'p_rating': rating},
+      check: check,
+      decode: (json) {
+        final saved = _reviewRating(json);
+        if (saved != rating) {
+          throw const ServerFailure('marketplace.errors.invalid');
+        }
+        return saved!;
+      },
+      reconcile: (check) async {
+        final saved = _reviewRating(
+          await _rpc('get_service_job_review', {'p_job_id': jobId}, check),
+        );
+        if (saved != null && saved != rating) {
+          throw const _ResolvedFailure('marketplace.errors.conflict');
+        }
+        return saved;
+      },
+    );
+  }, writes: true);
+
+  int? _reviewRating(Map<String, dynamic> json) {
+    final rating = json['rating'];
+    if (!json.containsKey('rating') ||
+        (rating != null && (rating is! int || rating < 1 || rating > 5))) {
+      throw const ServerFailure('marketplace.errors.invalid');
+    }
+    return rating as int?;
+  }
 
   FutureEither<ServiceJob> transitionJob(
     ServiceJob job,

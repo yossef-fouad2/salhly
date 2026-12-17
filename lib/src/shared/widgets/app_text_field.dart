@@ -37,6 +37,8 @@ class AppTextField extends StatelessWidget {
     this.autofillHints,
     this.autocorrect = true,
     this.enableSuggestions = true,
+    this.textDirection,
+    this.textAlign = TextAlign.start,
   });
 
   final String? label;
@@ -61,6 +63,8 @@ class AppTextField extends StatelessWidget {
   final Iterable<String>? autofillHints;
   final bool autocorrect;
   final bool enableSuggestions;
+  final TextDirection? textDirection;
+  final TextAlign textAlign;
 
   @override
   Widget build(BuildContext context) {
@@ -86,6 +90,8 @@ class AppTextField extends StatelessWidget {
       autofillHints: autofillHints,
       autocorrect: autocorrect,
       enableSuggestions: enableSuggestions,
+      textDirection: textDirection,
+      textAlign: textAlign,
       style: tt.bodyLarge?.copyWith(color: cs.onSurface),
       cursorColor: cs.primary,
       decoration: InputDecoration(

@@ -1,5 +1,6 @@
 import '../../data/models/offer_provider.dart';
 import '../../imports/imports.dart';
+import '../../shared/widgets/app_avatar.dart';
 
 class OfferProviderIdentity extends StatelessWidget {
   const OfferProviderIdentity({
@@ -14,18 +15,14 @@ class OfferProviderIdentity extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final initials = name
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((part) => part.isNotEmpty)
-        .take(2)
-        .map((part) => part.characters.first)
-        .join()
-        .toUpperCase();
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ExcludeSemantics(child: CircleAvatar(child: Text(initials))),
+        AppAvatar(
+          name: name,
+          url: profile?.avatarUrl,
+          bytes: profile?.avatarBytes,
+        ),
         SizedBox(width: AppSpacing.md),
         Expanded(
           child: Column(
@@ -33,9 +30,43 @@ class OfferProviderIdentity extends StatelessWidget {
             children: [
               Text(name, style: context.textTheme.titleLarge),
               Text(specialty, style: context.textTheme.bodyMedium),
-              Text(
-                'offer_profile.reviews_unavailable'.tr(),
-                style: context.textTheme.bodySmall,
+              SizedBox(height: AppSpacing.xs),
+              Row(
+                children: [
+                  ExcludeSemantics(
+                    child: Icon(
+                      profile?.hasRating == true
+                          ? Icons.star_rounded
+                          : Icons.star_outline_rounded,
+                      size: 18,
+                      color: profile?.hasRating == true
+                          ? context.colors.primary
+                          : context.colors.onSurfaceVariant,
+                    ),
+                  ),
+                  SizedBox(width: AppSpacing.xs),
+                  Flexible(
+                    child: Text(
+                      profile?.hasRating == true
+                          ? 'offer_profile.rating_value'.tr(
+                              namedArgs: {
+                                'rating': NumberFormat(
+                                  '0.0',
+                                  context.locale.languageCode,
+                                ).format(profile!.averageRating),
+                                'count': NumberFormat.decimalPattern(
+                                  context.locale.languageCode,
+                                ).format(profile!.reviewCount),
+                              },
+                            )
+                          : (profile?.reviewCount == 0
+                                    ? 'offer_profile.no_reviews'
+                                    : 'offer_profile.reviews_unavailable')
+                                .tr(),
+                      style: context.textTheme.bodySmall,
+                    ),
+                  ),
+                ],
               ),
               if (profile?.sample == true)
                 Text(

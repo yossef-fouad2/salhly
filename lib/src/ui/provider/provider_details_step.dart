@@ -8,6 +8,7 @@ import '../../shared/widgets/app_empty_state.dart';
 import '../../shared/widgets/app_text_field.dart';
 import '../../theme/theme_constants.dart';
 import 'provider_onboarding_cubit.dart';
+import 'provider_photo_card.dart';
 
 class ProviderDetailsStep extends StatelessWidget {
   const ProviderDetailsStep({super.key});
@@ -21,6 +22,8 @@ class ProviderDetailsStep extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const ProviderPhotoCard(),
+        SizedBox(height: AppSpacing.md),
         AppCard(
           title: 'provider.about_title'.tr(),
           subtitle: 'provider.about_hint'.tr(),

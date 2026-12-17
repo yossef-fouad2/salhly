@@ -40,12 +40,24 @@ feature roadmap, [AGENTS.md](AGENTS.md) for architecture rules,
   inspection fees, optional repair ranges, and explicitly published 30-day rate
   snapshots. Editing a draft does not change published terms. Publication requires
   current verification, a relevant skill and a matching service-area label.
+- Automatic repair estimates: describe the problem in English or Arabic. When the
+  app recognizes supported work and knows the city, it shows the average of the
+  matching providers' published repair-range midpoints, their range and their count.
+  For example, in the seeded Cairo demo, **“My washing machine won't drain”** gives
+  **EGP 362.50** from two ranges (EGP 250-450 and EGP 275-475). Inspection fees
+  are separate. Unclear work or missing rates never produce a guessed price.
 - Inspection dispatch: **Arrange an inspection** on customer Home and
   **Availability and inspection offers** on provider Home support consented manual
   points, ranked offer waves, expiring provisional reservations, exact-fee approval,
   and free pre-inspection cancellation. Ordinary jobs and inspections share one
   technician capacity guard. This phase ends at confirmation, not completed work.
 - Notifications: per-user inbox with read state.
+- Fraud screening: a server-only Supabase Edge Function runs fixed SQL rules for request bursts and suspicious completed-job ratings. Flags are private leads for human review, not automatic penalties. No Python service or hosted model is required. See [setup and thresholds](SETUP.md#rule-based-fraud-screening).
+- Optional photo assistance: explicitly share one prepared photo and your symptoms
+  with Gemini to help identify the work and suggest an editable draft. Prices still
+  come only from published local rates, not from AI. Applying the draft and posting
+  are separate actions. Without cloud photo assistance, description-based matching
+  still works; offline demo prices are labelled synthetic.
 - Profile: editable name, phone, and city, plus a language switch (English/Arabic).
 - Provider setup: saved professional details, service skills/areas, weekly
   availability, private credential submission, and trusted-review status.
@@ -79,10 +91,8 @@ flutter run
 ```
 
 Demo mode works immediately. To use Supabase, follow [SETUP.md](SETUP.md):
-create a project, run the nine migrations in order (foundation, provider
-onboarding, service requests, quotes and jobs, matching, maintenance foundation,
-inspection dispatch, customer appliance requests, offer provider details),
-and put your public URL/key in `.env`. The setup
+create a project, apply the migrations in filename order, and put your public
+URL/key in `.env`. The setup
 guide also covers private Storage, request consent/retention, and trusted review.
 
 For a complete local marketplace walkthrough, use the customer account and the
@@ -93,8 +103,8 @@ pending. The default demo now starts with clearly labelled prototype records;
 you can act on these examples or create your own requests and quotes.
 Use **Generate sample offers** in Offers for an explicit single-device demo.
 It preserves existing offers and only uses matching, available sample technicians.
-Offer cards show initials and available professional details; reviews remain
-unavailable because no review system exists.
+Offer cards show initials and available professional details. The fraud scanner
+only reads Supabase records; it does not use these local demo fixtures.
 
 Sign in as `customer@salahly.demo` to explore **4 appliances, 8 service requests,
 9 pending/historical quotes, and 3 jobs**. Examples include a private request,
@@ -104,7 +114,7 @@ records, not real dispatch, payment, or AI results. New customer signups remain 
 
 After updating the code, **hot restart the app (not just hot reload)** to load
 the populated demo. Changes persist while the app runs, including account switches;
-restarting restores the initial sample dataset. Live Supabase data is never seeded.
+restarting restores the initial sample dataset. Starting the app never seeds live Supabase data.
 
 Open matching from a published request's quotes screen. The demo includes two
 additional, explicitly synthetic discovery-only candidates to illustrate missing
@@ -122,7 +132,16 @@ Ordinary signups and credential submissions still cannot self-approve.
 The washer and AC samples also have declared matching signals in the populated
 prototype, so their open requests can demonstrate existing recommendations.
 
-For a single-device inspection demonstration, sign in as the demo customer and
+**To inspect an existing booking without creating anything:** in demo mode use
+`customer@salahly.demo` and `ac2@salahly.demo` (both `Salahly123!`). On the customer
+Home screen open **Arrange an inspection**. On the technician Home screen open
+**Availability and inspection offers**. Both accounts see the same synthetic,
+confirmed AC visit; the technician can inspect its original offer under
+**Previous inspection offers**. No device needs to stay online for this example.
+In the hosted test project, the corresponding logins are `salahly-test-customer@example.test`
+and `salahly-test-ac2@example.test`; see the [hosted walkthrough](SETUP.md#inspection-walkthrough).
+
+To try a **new** single-device inspection demonstration, sign in as the demo customer and
 open **Arrange an inspection**, then **New inspection search**. Select a sample
 appliance (an AC is a useful first test), enter a short shareable description and
 separate fake private problem/address details, and set the service city to **Cairo**.
@@ -154,7 +173,7 @@ This text-only phase does not upload inspection photos or charge a customer.
 GPS-based technician tracking, inspection travel/completion and repair handoff,
 realtime/push notifications,
 preventive scheduling, trained failure prediction, ratings, complaints, warranties,
-price estimation, and the AI diagnosis assistant are
+and independently evaluated AI diagnostic quality are
 future milestones described in [MILESTONES.md](MILESTONES.md). The UI says so
 where relevant instead of showing dead buttons.
 The inventory/pricing foundation and transactional dispatch are not

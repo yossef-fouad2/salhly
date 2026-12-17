@@ -211,17 +211,16 @@ class MarketplaceListingCard extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          listing.categoryName(context.locale.languageCode),
-          style: context.textTheme.labelLarge?.copyWith(
-            color: context.colors.secondary,
+        ListingLocationHeader(
+          category: listing.categoryName(context.locale.languageCode),
+          location: listing.city,
+          locationSemanticsLabel: 'marketplace.city_value'.tr(
+            namedArgs: {'city': listing.city},
           ),
         ),
         SizedBox(height: AppSpacing.sm),
         Text(listing.summary, style: context.textTheme.titleLarge),
         SizedBox(height: AppSpacing.md),
-        Text('marketplace.city_value'.tr(namedArgs: {'city': listing.city})),
-        SizedBox(height: AppSpacing.xs),
         Text(
           'marketplace.published_at'.tr(
             namedArgs: {'date': marketplaceDate(context, listing.publishedAt)},
@@ -290,15 +289,42 @@ class MarketplaceQuoteCard extends StatelessWidget {
         identity ??
             Text(quote.providerName, style: context.textTheme.titleLarge),
         SizedBox(height: AppSpacing.sm),
+        Wrap(
+          spacing: AppSpacing.md,
+          runSpacing: AppSpacing.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              marketplaceMoney(context, quote.amountMinor),
+              style: context.textTheme.headlineSmall?.copyWith(
+                color: context.colors.primary,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            Chip(
+              label: Text(
+                'marketplace.quote_status.${quote.status.wireName}'.tr(),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: AppSpacing.sm),
         Text(
-          'marketplace.quote_status.${quote.status.wireName}'.tr(),
-          style: context.textTheme.labelLarge,
+          'marketplace.duration_value'.tr(
+            namedArgs: {
+              'minutes': marketplaceNumber(context, quote.durationMinutes),
+            },
+          ),
+          style: context.textTheme.bodyMedium,
         ),
         SizedBox(height: AppSpacing.md),
-        MarketplaceTerms(
-          amountMinor: quote.amountMinor,
-          durationMinutes: quote.durationMinutes,
-          notes: quote.notes,
+        const Divider(),
+        SizedBox(height: AppSpacing.sm),
+        Text('marketplace.proposal'.tr(), style: context.textTheme.titleSmall),
+        SizedBox(height: AppSpacing.sm),
+        Text(
+          quote.notes.isEmpty ? 'marketplace.no_proposal'.tr() : quote.notes,
+          style: context.textTheme.bodyMedium,
         ),
         SizedBox(height: AppSpacing.md),
         Text(

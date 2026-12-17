@@ -9,6 +9,7 @@ class AppUser extends Equatable {
   final UserRole role;
   final String? phone;
   final String? city;
+  final bool isSecurityAdmin;
 
   const AppUser({
     required this.id,
@@ -17,9 +18,14 @@ class AppUser extends Equatable {
     this.role = UserRole.customer,
     this.phone,
     this.city,
+    this.isSecurityAdmin = false,
   });
 
-  factory AppUser.fromProfile(Map<String, dynamic> json, {required String email}) {
+  factory AppUser.fromProfile(
+    Map<String, dynamic> json, {
+    required String email,
+    bool isSecurityAdmin = false,
+  }) {
     return AppUser(
       id: json['id'] as String,
       email: email,
@@ -27,6 +33,7 @@ class AppUser extends Equatable {
       role: UserRole.values.byName(json['role'] as String),
       phone: json['phone'] as String?,
       city: json['city'] as String?,
+      isSecurityAdmin: isSecurityAdmin,
     );
   }
 
@@ -38,9 +45,18 @@ class AppUser extends Equatable {
       role: role,
       phone: phone,
       city: city,
+      isSecurityAdmin: isSecurityAdmin,
     );
   }
 
   @override
-  List<Object?> get props => [id, email, name, role, phone, city];
+  List<Object?> get props => [
+    id,
+    email,
+    name,
+    role,
+    phone,
+    city,
+    isSecurityAdmin,
+  ];
 }

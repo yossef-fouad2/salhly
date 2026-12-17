@@ -237,6 +237,9 @@ class _DispatchViewState extends State<_DispatchView>
             : allRequests.skip(1).toList();
         final offers = cubit.incomingOffers;
         final visits = cubit.providerVisits;
+        final history = cubit.offerHistory;
+        final historyStart =
+            1 + requests.length + offers.length + visits.length;
         return PopScope<void>(
           canPop:
               !state.busy &&
@@ -264,7 +267,8 @@ class _DispatchViewState extends State<_DispatchView>
                 physics: const AlwaysScrollableScrollPhysics(),
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
-                itemCount: 1 + requests.length + offers.length + visits.length,
+                itemCount:
+                    historyStart + (history.isEmpty ? 0 : 1 + history.length),
                 itemBuilder: (context, index) {
                   if (index == 0) {
                     return Column(
@@ -448,18 +452,26 @@ class _DispatchViewState extends State<_DispatchView>
                           style: context.textTheme.bodySmall,
                         ),
                         SizedBox(height: AppSpacing.lg),
-                        Text(
-                          (cubit.isCustomer
-                                  ? 'dispatch.history'
-                                  : 'dispatch.incoming')
-                              .tr(),
-                          style: context.textTheme.titleLarge,
-                        ),
-                        SizedBox(height: AppSpacing.md),
+                        if (history.isEmpty ||
+                            offers.isNotEmpty ||
+                            visits.isNotEmpty) ...[
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              (cubit.isCustomer
+                                      ? 'dispatch.history'
+                                      : 'dispatch.incoming')
+                                  .tr(),
+                              style: context.textTheme.titleLarge,
+                            ),
+                          ),
+                          SizedBox(height: AppSpacing.md),
+                        ],
                         if (state.fresh &&
                             allRequests.isEmpty &&
                             offers.isEmpty &&
-                            visits.isEmpty) ...[
+                            visits.isEmpty &&
+                            history.isEmpty) ...[
                           Text(
                             (cubit.isCustomer
                                     ? 'dispatch.empty_history'
@@ -489,15 +501,25 @@ class _DispatchViewState extends State<_DispatchView>
                           : null,
                     );
                   } else if (row < requests.length + offers.length) {
-                    card = _IncomingOfferCard(
+                    card = _OfferCard(
                       offer: offers[row - requests.length],
                       enabled: state.canAct && !_navigating,
                     );
-                  } else {
+                  } else if (index < historyStart) {
                     card = _VisitCard(
                       visit: visits[row - requests.length - offers.length],
                       onCancel: state.canAct && !_navigating ? _cancel : null,
                     );
+                  } else if (index == historyStart) {
+                    card = Semantics(
+                      header: true,
+                      child: Text(
+                        'dispatch.offer_history'.tr(),
+                        style: context.textTheme.titleLarge,
+                      ),
+                    );
+                  } else {
+                    card = _OfferCard(offer: history[index - historyStart - 1]);
                   }
                   return Padding(
                     padding: EdgeInsets.only(bottom: AppSpacing.md),
@@ -1036,70 +1058,93 @@ class _RequestCard extends StatelessWidget {
   }
 }
 
-class _IncomingOfferCard extends StatelessWidget {
-  const _IncomingOfferCard({required this.offer, required this.enabled});
+class _OfferCard extends StatelessWidget {
+  const _OfferCard({required this.offer, this.enabled = false});
   final InspectionOffer offer;
   final bool enabled;
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<InspectionDispatchCubit>();
+    final distance = {
+      'distance': NumberFormat(
+        '0.#',
+        context.locale.toString(),
+      ).format(offer.distanceKm),
+    };
     return AppCard(
       key: ValueKey('dispatch-offer-${offer.id}'),
+      color: offer.status.isIncoming
+          ? null
+          : context.colors.surfaceContainerHighest,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(offer.type.labelKey.tr(), style: context.textTheme.labelLarge),
+          ListingLocationHeader(
+            category: offer.type.labelKey.tr(),
+            location: 'dispatch.distance_short'.tr(namedArgs: distance),
+            locationSemanticsLabel: 'dispatch.distance'.tr(namedArgs: distance),
+          ),
           Text(offer.summary, style: context.textTheme.titleLarge),
           Text(offer.city),
           SizedBox(height: AppSpacing.sm),
-          Text(
-            'dispatch.distance'.tr(
-              namedArgs: {
-                'distance': NumberFormat(
-                  '0.0',
-                  context.locale.toString(),
-                ).format(offer.distanceKm),
-              },
-            ),
-          ),
-          Text(
-            (offer.status == InspectionOfferStatus.reserved
-                    ? 'dispatch.reserved_until'
-                    : 'dispatch.expires')
-                .tr(
-                  namedArgs: {
-                    'time': marketplaceDate(
-                      context,
-                      offer.reservationUntil ?? offer.expiresAt,
-                    ),
-                  },
-                ),
-          ),
-          SizedBox(height: AppSpacing.md),
-          _FeeTerms(providerName: offer.providerName, fee: offer.fee),
-          SizedBox(height: AppSpacing.md),
-          if (offer.status == InspectionOfferStatus.pending) ...[
-            AppButton(
-              key: ValueKey('dispatch-respond-${offer.id}'),
-              label: 'dispatch.respond'.tr(),
-              onPressed: enabled && !cubit.isCustomer
-                  ? () => cubit.respond(offer.id, accept: true)
-                  : null,
-            ),
-          ] else
-            Text('dispatch.waiting_customer'.tr()),
-          TextButton(
-            key: ValueKey('dispatch-reject-${offer.id}'),
-            onPressed: enabled
-                ? () => cubit.respond(offer.id, accept: false)
-                : null,
-            child: Text(
+          if (offer.status.isIncoming) ...[
+            Text(
               (offer.status == InspectionOfferStatus.reserved
-                      ? 'dispatch.withdraw_response'
-                      : 'dispatch.reject')
-                  .tr(),
+                      ? 'dispatch.reserved_until'
+                      : 'dispatch.expires')
+                  .tr(
+                    namedArgs: {
+                      'time': marketplaceDate(
+                        context,
+                        offer.reservationUntil ?? offer.expiresAt,
+                      ),
+                    },
+                  ),
             ),
-          ),
+            SizedBox(height: AppSpacing.md),
+            _FeeTerms(providerName: offer.providerName, fee: offer.fee),
+            SizedBox(height: AppSpacing.md),
+            if (offer.status == InspectionOfferStatus.pending)
+              AppButton(
+                key: ValueKey('dispatch-respond-${offer.id}'),
+                label: 'dispatch.respond'.tr(),
+                onPressed: enabled && !cubit.isCustomer
+                    ? () => cubit.respond(offer.id, accept: true)
+                    : null,
+              )
+            else
+              Text('dispatch.waiting_customer'.tr()),
+            TextButton(
+              key: ValueKey('dispatch-reject-${offer.id}'),
+              onPressed: enabled
+                  ? () => cubit.respond(offer.id, accept: false)
+                  : null,
+              child: Text(
+                (offer.status == InspectionOfferStatus.reserved
+                        ? 'dispatch.withdraw_response'
+                        : 'dispatch.reject')
+                    .tr(),
+              ),
+            ),
+          ] else ...[
+            Text(
+              'dispatch.status.${offer.status.wireName}'.tr(),
+              style: context.textTheme.titleMedium,
+            ),
+            Text(
+              'dispatch.offer_fee'.tr(
+                namedArgs: {
+                  'amount': marketplaceMoney(context, offer.fee.feeMinor),
+                },
+              ),
+            ),
+            Text(
+              'dispatch.offered_at'.tr(
+                namedArgs: {'date': marketplaceDate(context, offer.createdAt)},
+              ),
+              style: context.textTheme.bodySmall,
+            ),
+          ],
         ],
       ),
     );

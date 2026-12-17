@@ -27,7 +27,8 @@ class AuthService {
 
   void _ensureListening() {
     if (_subscription != null) return;
-    _needsPasswordUpdate = StorageService.instance.getBool(_recoveryKey) ?? false;
+    _needsPasswordUpdate =
+        StorageService.instance.getBool(_recoveryKey) ?? false;
     _subscription = _client.auth.onAuthStateChange.listen(
       (event) => unawaited(_onAuthChange(event)),
       onError: (Object error, StackTrace trace) {
@@ -70,7 +71,19 @@ class AuthService {
         .select('id,full_name,role,phone,city')
         .eq('id', authUser.id)
         .single();
-    return AppUser.fromProfile(profile, email: authUser.email ?? '');
+    var isSecurityAdmin = false;
+    try {
+      final value = await _client.rpc<Object?>('security_admin_status');
+      isSecurityAdmin = value == true;
+    } catch (_) {
+      // SecureGuard may not be deployed yet. A missing admin RPC must never
+      // block ordinary Salahly sign-in or profile loading.
+    }
+    return AppUser.fromProfile(
+      profile,
+      email: authUser.email ?? '',
+      isSecurityAdmin: isSecurityAdmin,
+    );
   }
 
   Future<AuthSession> _readSession() async {
@@ -93,16 +106,47 @@ class AuthService {
   }) {
     return runTask(() async {
       await _setRecovery(false);
-      final response = await _client.auth.signInWithPassword(
-        email: email.trim().toLowerCase(),
-        password: password,
-      );
-      final session = response.session;
-      if (session == null) throw const ServerFailure('auth.invalid_credentials');
+      final normalized = email.trim().toLowerCase();
+      Session? session;
+      try {
+        final response = await _client.functions.invoke(
+          'auth-login',
+          body: {'email': normalized, 'password': password},
+        );
+        final data = response.data;
+        final refresh = data is Map ? data['refresh_token'] as String? : null;
+        final access = data is Map ? data['access_token'] as String? : null;
+        if (refresh == null || access == null) {
+          throw const ServerFailure('auth.invalid_credentials');
+        }
+        session = (await _client.auth.setSession(
+          refresh,
+          accessToken: access,
+        )).session;
+      } on FunctionException catch (error) {
+        if (error.status == 400 || error.status == 401) {
+          throw const ServerFailure('auth.invalid_credentials');
+        }
+        if (error.status == 429) {
+          throw const ServerFailure('auth.rate_limited');
+        }
+        session = (await _signInDirect(normalized, password)).session;
+      } on ServerFailure {
+        rethrow;
+      } catch (_) {
+        session = (await _signInDirect(normalized, password)).session;
+      }
+      if (session == null) {
+        throw const ServerFailure('auth.invalid_credentials');
+      }
       final user = await _readUser(session.user);
       _emit(AuthSession(user: user));
       return user;
     });
+  }
+
+  Future<AuthResponse> _signInDirect(String email, String password) {
+    return _client.auth.signInWithPassword(email: email, password: password);
   }
 
   FutureEither<SignUpResult> signUp({
@@ -125,14 +169,19 @@ class AuthService {
     });
   }
 
-  FutureEither<void> confirmEmail({required String email, required String code}) {
+  FutureEither<void> confirmEmail({
+    required String email,
+    required String code,
+  }) {
     return runTask(() async {
       final response = await _client.auth.verifyOTP(
         email: email.trim().toLowerCase(),
         token: code.trim(),
         type: OtpType.signup,
       );
-      if (response.session == null) throw const ServerFailure('auth.invalid_code');
+      if (response.session == null) {
+        throw const ServerFailure('auth.invalid_code');
+      }
       await _setRecovery(false);
       _emit(AuthSession(user: await _readUser(response.session!.user)));
     });

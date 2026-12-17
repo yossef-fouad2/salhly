@@ -1275,6 +1275,79 @@ void main() {
       expect(backend.deletions, isEmpty);
     });
 
+    test(
+      'Storage 500 before submit keeps the photo for a same-draft retry',
+      () async {
+        final draft = _draft(categoryId: _categoryId, photos: [_photo()]);
+        backend.intercept = (request) => request.isUpload
+            ? _Reply.json({
+                'statusCode': '500',
+                'error': 'DatabaseError',
+                'message': 'private storage detail',
+              }, status: 500)
+            : null;
+        await _expectFailure(
+          repository.submitRequest(draft, userId: _userId),
+          'requests.errors.photo_upload_failed',
+        );
+        expect(backend.rpc('submit_service_request'), isEmpty);
+        expect(draft.photos.single.bytes, orderedEquals(_jpeg));
+        final path = backend.uploads.single.objectPath;
+
+        backend.intercept = null;
+        final saved = await _success(
+          repository.submitRequest(draft, userId: _userId),
+        );
+        expect(saved.id, draft.id);
+        expect(saved.photos.single.id, _photoId);
+        expect(saved.photos.single.storagePath, path);
+        expect(backend.objects[path], orderedEquals(_jpeg));
+        expect(backend.uploads, hasLength(2));
+        expect(backend.rpc('submit_service_request'), hasLength(1));
+      },
+    );
+
+    test(
+      'Storage authorization errors do not advise removing the photo',
+      () async {
+        final draft = _draft(categoryId: _categoryId, photos: [_photo()]);
+        for (final status in [401, 403]) {
+          backend.intercept = (request) =>
+              request.isUpload ? _Reply.storageError(status) : null;
+          await _expectFailure(
+            repository.submitRequest(draft, userId: _userId),
+            'requests.errors.access',
+          );
+        }
+        expect(backend.rpc('submit_service_request'), isEmpty);
+      },
+    );
+
+    test(
+      'a timeout during upload remains a network failure before submit',
+      () async {
+        final response = Completer<_Reply?>();
+        addTearDown(() => response.complete(_Reply.storageError(503)));
+        backend.intercept = (request) =>
+            request.isUpload ? response.future : null;
+        final timed = ServiceRequestRepository(
+          authRepository: auth,
+          client: backend.client,
+          timeout: const Duration(seconds: 1),
+        );
+        final failure = await _expectFailure(
+          timed.submitRequest(
+            _draft(categoryId: _categoryId, photos: [_photo()]),
+            userId: _userId,
+          ),
+          'errors.network',
+        );
+        expect(failure, isA<NetworkFailure>());
+        expect(backend.uploads, hasLength(1));
+        expect(backend.rpc('submit_service_request'), isEmpty);
+      },
+    );
+
     test('partial upload failure cleans only attempted new objects and releases the write lock', () async {
       const unrelated = '$_otherId/$_requestId/$_photoId.jpg';
       backend.objects[unrelated] = Uint8List.fromList(_jpeg);
@@ -1288,7 +1361,7 @@ void main() {
       final draft = _draft(categoryId: _categoryId, photos: _threePhotos());
       await _expectFailure(
         repository.submitRequest(draft, userId: _userId),
-        'requests.errors.submit_failed',
+        'requests.errors.photo_upload_failed',
       );
       expect(backend.uploads, hasLength(2));
       expect(backend.rpc('submit_service_request'), isEmpty);
@@ -1435,7 +1508,7 @@ void main() {
           _draft(categoryId: _categoryId, photos: [_photo()]),
           userId: _userId,
         ),
-        'requests.errors.submit_failed',
+        'requests.errors.photo_upload_failed',
       );
       expect(backend.objects, hasLength(1));
       expect(backend.deletions, isEmpty);
@@ -1553,6 +1626,14 @@ void main() {
         final initialSubmit = backend.rpc('submit_service_request').single;
         expect(backend.snapshots, isEmpty);
         expect(backend.objects, hasLength(1));
+        expect(backend.deletions, isEmpty);
+        backend.intercept = (request) =>
+            request.isUpload ? _Reply.storageError(500) : null;
+        await _expectFailure(
+          repository.submitRequest(draft, userId: _userId),
+          'requests.errors.submit_uncertain',
+        );
+        expect(backend.rpc('submit_service_request'), hasLength(1));
         expect(backend.deletions, isEmpty);
         backend.intercept = (request) => request.isRpc('submit_service_request')
             ? _Reply.sqlError('requests.errors.category')

@@ -286,7 +286,12 @@ class ServiceRequestRepository {
               )
               .timeout(_timeout);
         } on StorageException catch (error) {
-          if (error.statusCode != '409') rethrow;
+          if (error.statusCode == '401' || error.statusCode == '403') {
+            throw const ServerFailure('requests.errors.access');
+          }
+          if (error.statusCode != '409') {
+            throw const ServerFailure('requests.errors.photo_upload_failed');
+          }
           // Never delete an existing object. Reuse a staged retry only if its bytes match.
           conflictingPaths.add(path);
           final staged = await _download(path, photo.id, check);

@@ -8,6 +8,7 @@ import '../../utils/task_runner.dart';
 import '../../utils/typedefs.dart';
 import '../models/auth_session.dart';
 import '../models/maintenance.dart';
+import '../models/grounded_estimate.dart';
 import '../models/provider_profile.dart';
 import '../models/service_request.dart';
 import '../models/user_model.dart';
@@ -152,6 +153,83 @@ class MaintenanceRepository {
       throw const FormatException('Invalid appliances.');
     }
     return List.unmodifiable(items);
+  });
+
+  FutureEither<GroundedEstimate> previewEstimate(
+    EstimateInput input, {
+    required String userId,
+  }) => _withActor(userId, UserRole.customer, (user, check) async {
+    if (!input.valid || (!isDemo && !_uuid.hasMatch(input.categoryId))) {
+      throw const ServerFailure('maintenance.errors.invalid');
+    }
+    if (!isDemo) {
+      final result = GroundedEstimate.fromJson(
+        await _rpc('preview_grounded_estimate', input.toParams(), check),
+        input,
+      );
+      if (result.sources.any((s) => s.version.isSample)) {
+        throw const FormatException('Synthetic live estimate.');
+      }
+      return result;
+    }
+    final categories = await _demoCatalog(check);
+    if (!categories.any(
+      (c) =>
+          c.categoryId == input.categoryId &&
+          c.type == input.type &&
+          c.scopes.contains(input.scope),
+    )) {
+      throw const ServerFailure('maintenance.errors.scope');
+    }
+    final instant = _now().toUtc();
+    final sources = <EstimateSource>[];
+    for (final card in _demo!.cards.values) {
+      final version = card.publishedVersion;
+      if (!card.isActive ||
+          version == null ||
+          !version.validAt(instant) ||
+          version.type != input.type ||
+          version.city.toLowerCase() != input.city.toLowerCase()) {
+        continue;
+      }
+      final rate = version.scopeRates
+          .where((r) => r.scope == input.scope)
+          .firstOrNull;
+      if (rate == null) continue;
+      final profile = await _demoProfile(card.providerId, check);
+      if (!profile.canPublish ||
+          !profile.eligibleTypes.contains(input.type) ||
+          !profile.serviceAreas.any(
+            (a) => a.trim().toLowerCase() == input.city.toLowerCase(),
+          )) {
+        continue;
+      }
+      final fixture = DemoMaintenanceStore.sampleProviders
+          .where((p) => p.id == card.providerId)
+          .firstOrNull;
+      final name =
+          fixture?.name ??
+          _demo.marketplace.matchingProfiles[card.providerId]?.providerName;
+      if (name == null) continue;
+      sources.add(
+        EstimateSource(
+          providerName: name,
+          version: ProviderRateVersion.fromJson({
+            ...version.toJson(),
+            'scope_rates': [rate.toJson()],
+          }),
+        ),
+      );
+    }
+    sources.sort(
+      (a, b) => a.version.providerId.compareTo(b.version.providerId),
+    );
+    check();
+    return GroundedEstimate(
+      input: input,
+      calculatedAt: instant,
+      sources: sources,
+    );
   });
 
   FutureEither<ProviderRateProfile> rateProfile({required String userId}) =>

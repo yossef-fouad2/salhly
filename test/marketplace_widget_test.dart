@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +16,7 @@ import 'package:salahly/src/data/repositories/demo_auth_repository.dart';
 import 'package:salahly/src/data/repositories/service_request_repository.dart';
 import 'package:salahly/src/routing/app_routes.dart';
 import 'package:salahly/src/shared/widgets/app_button.dart';
+import 'package:salahly/src/shared/widgets/app_avatar.dart';
 import 'package:salahly/src/shared/wrappers/state_wrapper.dart';
 import 'package:salahly/src/ui/marketplace/customer_quotes_page.dart';
 import 'package:salahly/src/ui/marketplace/job_detail_page.dart';
@@ -28,6 +31,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'marketplace_ui_fakes.dart';
 
+late Uint8List _avatarBytes;
+
 class _LiveOffersUiRepository extends MarketplaceUiRepository {
   _LiveOffersUiRepository(super.auth);
   @override
@@ -40,6 +45,10 @@ class _ProfileOffersRepository extends _LiveOffersUiRepository {
   bool fail = false;
   bool sample = false;
   Completer<void>? pending;
+  Uint8List? avatarBytes;
+  String? avatarUrl;
+  double? averageRating;
+  int reviewCount = 0;
   @override
   FutureEither<List<OfferProvider>> loadOfferProviders(
     String requestId, {
@@ -58,6 +67,10 @@ class _ProfileOffersRepository extends _LiveOffersUiRepository {
         serviceAreas: const ['Cairo'],
         verified: true,
         sample: sample,
+        avatarBytes: avatarBytes,
+        avatarUrl: avatarUrl,
+        averageRating: averageRating,
+        reviewCount: reviewCount,
       ),
     ]);
   }
@@ -239,8 +252,73 @@ void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     await EasyLocalization.ensureInitialized();
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.blue, BlendMode.src);
+    final picture = recorder.endRecording();
+    final avatar = await picture.toImage(8, 8);
+    final data = await avatar.toByteData(format: ui.ImageByteFormat.png);
+    _avatarBytes = data!.buffer.asUint8List();
+    avatar.dispose();
+    picture.dispose();
   });
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  for (final locale in [const Locale('en'), const Locale('ar')]) {
+    testWidgets(
+      'repair feed shows only the public area at the trailing edge: $locale',
+      (tester) async {
+        final rtl = locale.languageCode == 'ar';
+        final city = rtl ? 'مدينة نصر، الحي السابع، القاهرة' : 'Nasr City';
+        final auth = DemoAuthRepository();
+        final repo = _LiveOffersUiRepository(auth)
+          ..listing = uiListing(city: city);
+        await _pumpApp(
+          tester,
+          auth: auth,
+          repository: repo,
+          provider: true,
+          initialLocation: AppRoutes.providerRequestFeed,
+          locale: locale,
+          size: const Size(320, 700),
+          textScale: 2,
+          brightness: rtl ? Brightness.dark : Brightness.light,
+        );
+
+        final card = _key(uiRequestId);
+        await _visible(tester, card);
+        final area = find.descendant(of: card, matching: find.text(city));
+        final category = find.descendant(
+          of: card,
+          matching: find.text(repo.listing.categoryName(locale.languageCode)),
+        );
+        expect(area, findsOneWidget);
+        final a = tester.getRect(area), c = tester.getRect(category);
+        expect(a.top, closeTo(c.top, 1));
+        expect(rtl ? a.right < c.left : a.left > c.right, isTrue);
+        expect(
+          tester.widget<Text>(area).semanticsLabel,
+          'marketplace.city_value'.tr(namedArgs: {'city': city}),
+        );
+        expect(
+          find.descendant(
+            of: card,
+            matching: find.textContaining(RegExp(r'\bkm\b|كم')),
+          ),
+          findsNothing,
+        );
+
+        await _tap(
+          tester,
+          find.descendant(
+            of: card,
+            matching: find.text('marketplace.view_request'.tr()),
+          ),
+        );
+        expect(find.byType(ProviderQuotePage), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'offer identity uses initials and honest reviews; profile is real and batched',
@@ -251,11 +329,14 @@ void main() {
       await _pumpApp(tester, auth: auth, repository: repository);
       final profile = find.byKey(const ValueKey('view-provider-$uiProviderId'));
       await tester.scrollUntilVisible(profile, 300);
-      expect(find.text('Reviews unavailable'), findsOneWidget);
+      expect(find.text('No reviews yet'), findsOneWidget);
       expect(find.text('SM'), findsOneWidget);
       expect(find.text('Verified professional'), findsOneWidget);
       expect(find.text('Sample professional (demo)'), findsNothing);
       expect(find.byIcon(Icons.star), findsNothing);
+      expect(find.text("Technician's proposal"), findsOneWidget);
+      expect(find.text('Sample labour terms only.'), findsOneWidget);
+      expect(find.textContaining('125.50'), findsOneWidget);
       await _tap(tester, profile);
       expect(find.text('Repairs and maintenance biography.'), findsOneWidget);
       expect(find.text('Cairo'), findsWidgets);
@@ -263,6 +344,143 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('offer card displays the actual photo and aggregate rating', (
+    tester,
+  ) async {
+    final auth = DemoAuthRepository();
+    final repository = _ProfileOffersRepository(auth)
+      ..book = uiBook(quotes: [uiQuote()])
+      ..avatarBytes = _avatarBytes
+      ..averageRating = 4.5
+      ..reviewCount = 2;
+    await _pumpApp(tester, auth: auth, repository: repository);
+    await _visible(tester, _key('view-provider-$uiProviderId'));
+    expect(find.text('4.5/5 (2 reviews)'), findsOneWidget);
+    expect(find.byIcon(Icons.star_rounded), findsOneWidget);
+    expect(find.text('No reviews yet'), findsNothing);
+    final avatar = find.descendant(
+      of: find.byType(AppAvatar),
+      matching: find.byType(Image),
+    );
+    expect(avatar, findsOneWidget);
+    expect(tester.widget<Image>(avatar).image, isA<ResizeImage>());
+    expect(repository.profileLoads, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'empty proposals are explicit and the request summary is collapsed',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = _LiveOffersUiRepository(auth)
+        ..book = uiBook(quotes: [uiQuote().copyWith(notes: '')]);
+      await _pumpApp(tester, auth: auth, repository: repository);
+      expect(
+        find.textContaining('Only this listing is shared before'),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<ExpansionTile>(find.byType(ExpansionTile))
+            .initiallyExpanded,
+        isFalse,
+      );
+      await _visible(tester, _key('accept-quote-$uiQuoteId'));
+      expect(
+        find.text('This technician has not added a proposal.'),
+        findsOneWidget,
+      );
+      tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position
+          .jumpTo(0);
+      await tester.pumpAndSettle();
+      await _tap(tester, find.byType(ExpansionTile));
+      expect(
+        find.textContaining('Only this listing is shared before'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a customer rates a completed booking only after explicit submission',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = MarketplaceUiRepository(auth)
+        ..job = uiJob(status: JobStatus.completed);
+      await _pumpApp(
+        tester,
+        auth: auth,
+        repository: repository,
+        initialLocation: _jobLocation(),
+      );
+      await _tap(tester, _key('job-review-rating-4'));
+      expect(repository.submittedRatings, isEmpty);
+      await _tap(tester, _key('job-review-submit'));
+      expect(repository.submittedRatings, [4]);
+      expect(find.text('Your rating is saved'), findsOneWidget);
+      expect(
+        tester.widget<IconButton>(_key('job-review-rating-5')).onPressed,
+        isNull,
+      );
+      expect(find.byKey(const ValueKey('job-review-submit')), findsNothing);
+      expect(repository.transitions, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'an uncertain rating retries the same value without optimistic stars',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = MarketplaceUiRepository(auth)
+        ..job = uiJob(status: JobStatus.completed)
+        ..pendingReview = Completer();
+      await _pumpApp(
+        tester,
+        auth: auth,
+        repository: repository,
+        initialLocation: _jobLocation(),
+      );
+      await _tap(tester, _key('job-review-rating-3'));
+      await _tap(tester, _key('job-review-submit'), settle: false);
+      expect(find.text('Your rating is saved'), findsNothing);
+      repository.pendingReview!.complete(
+        left(const ServerFailure('marketplace.errors.uncertain')),
+      );
+      await _settle(tester);
+      expect(
+        tester.widget<IconButton>(_key('job-review-rating-5')).onPressed,
+        isNull,
+      );
+      repository.pendingReview = null;
+      await _tap(tester, _key('job-review-retry'));
+      expect(repository.submittedRatings, [3, 3]);
+      expect(find.text('Your rating is saved'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('providers cannot review their completed bookings', (
+    tester,
+  ) async {
+    final auth = DemoAuthRepository();
+    final repository = MarketplaceUiRepository(auth)
+      ..job = uiJob(status: JobStatus.completed);
+    await _pumpApp(
+      tester,
+      auth: auth,
+      repository: repository,
+      provider: true,
+      initialLocation: _jobLocation(),
+    );
+    expect(find.byKey(const ValueKey('job-review-submit')), findsNothing);
+    expect(repository.reviewLoads, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('profile loading and error retry do not fabricate credentials', (
     tester,
@@ -517,6 +735,12 @@ void main() {
     await _tap(tester, _key('marketplace-retry-original'));
     expect(repository.drafts, hasLength(2));
     expect(repository.drafts.last, same(original));
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .jumpTo(0);
+    await tester.pumpAndSettle();
+    await _visible(tester, _field('marketplace-quote-amount'));
     expect(
       tester.widget<TextFormField>(_field('marketplace-quote-amount')).enabled,
       isTrue,
@@ -826,6 +1050,62 @@ void main() {
     (const Size(320, 640), const Locale('ar'), Brightness.dark, 1.8),
     (const Size(1200, 900), const Locale('en'), Brightness.light, 1.0),
   ]) {
+    testWidgets(
+      'customer offer photo, rating, price and proposal fit $variant',
+      (tester) async {
+        final auth = DemoAuthRepository();
+        final repository = _ProfileOffersRepository(auth)
+          ..book = uiBook(
+            quotes: [
+              uiQuote().copyWith(
+                amountMinor: 1255000,
+                notes:
+                    'The proposal explains included work and excluded extras. ' *
+                    6,
+              ),
+            ],
+          )
+          ..avatarBytes = _avatarBytes
+          ..averageRating = 4.5
+          ..reviewCount = 12;
+        await _pumpApp(
+          tester,
+          auth: auth,
+          repository: repository,
+          size: variant.$1,
+          locale: variant.$2,
+          brightness: variant.$3,
+          textScale: variant.$4,
+        );
+        await _visible(tester, _key('view-provider-$uiProviderId'));
+        expect(find.byIcon(Icons.star_rounded), findsOneWidget);
+        await _visible(tester, _key('accept-quote-$uiQuoteId'));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('completed booking rating controls fit $variant', (
+      tester,
+    ) async {
+      final auth = DemoAuthRepository();
+      final repository = MarketplaceUiRepository(auth)
+        ..job = uiJob(status: JobStatus.completed);
+      await _pumpApp(
+        tester,
+        auth: auth,
+        repository: repository,
+        initialLocation: _jobLocation(),
+        size: variant.$1,
+        locale: variant.$2,
+        brightness: variant.$3,
+        textScale: variant.$4,
+      );
+      await _tap(tester, _key('job-review-rating-5'));
+      await _tap(tester, _key('job-review-submit'));
+      expect(repository.submittedRatings, [5]);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('quote form and keyboard fit $variant', (tester) async {
       await _pumpApp(
         tester,

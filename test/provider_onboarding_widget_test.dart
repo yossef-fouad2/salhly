@@ -194,6 +194,47 @@ void main() {
     image.dispose();
     picture.dispose();
   });
+
+  testWidgets(
+    'profile photos need separate consent and do not submit credentials',
+    (tester) async {
+      final auth = DemoAuthRepository();
+      final repository = _DelayedRepository(auth);
+      await _pumpApp(tester, auth: auth, repository: repository);
+      await tester.ensureVisible(_key('provider-photo-pick'));
+      await tester.runAsync(() async {
+        final prepared = _cubit(tester).stream
+            .firstWhere((state) => state.operation == ProviderOperation.idle);
+        await tester.tap(_key('provider-photo-pick'));
+        await prepared;
+      });
+      await tester.pumpAndSettle();
+      expect(_cubit(tester).state.avatarDraft, isNotNull);
+      expect(_cubit(tester).state.document, isNull);
+      await _tap(tester, _key('provider-photo-save'));
+      expect(
+        _cubit(tester).state.avatarError,
+        'provider.errors.avatar_consent',
+      );
+      expect(_cubit(tester).state.avatar, isNull);
+      await _tap(
+        tester,
+        find.descendant(
+          of: _key('provider-photo-consent'),
+          matching: find.byType(Checkbox),
+        ),
+      );
+      await _tap(tester, _key('provider-photo-save'));
+      expect(_cubit(tester).state.avatar?.bytes, isNotNull);
+      expect(_cubit(tester).state.avatarDraft, isNull);
+      expect(_cubit(tester).state.profile?.verification, isNull);
+      expect(repository.submissions, 0);
+      await _dismissSnackBar(tester);
+      await _tap(tester, _key('provider-photo-remove'));
+      expect(_cubit(tester).state.avatar, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test('provider deep links require a signed-in provider, never a recovery session', () {
@@ -740,7 +781,7 @@ void main() {
       await auth.logout();
       await tester.pumpAndSettle();
       expect(find.byType(ProviderOnboardingPage), findsNothing);
-      expect(find.text('Welcome to Salhly'), findsOneWidget);
+      expect(find.text('Sign in to Salhly'), findsOneWidget);
       await _tap(tester, find.text('Try as customer'));
       expect(find.text('Hello, Demo Customer'), findsOneWidget);
       expect(find.text('Private unsaved provider details.'), findsNothing);

@@ -25,6 +25,15 @@ const migrations = [
   '202611140001_inspection_dispatch.sql',
   '202611150001_customer_appliance_requests.sql',
   '202611160001_offer_provider_details.sql',
+  '202611170001_grounded_estimates.sql',
+  '202611200001_ai_assistance.sql',
+  '202611210001_offer_reputation.sql',
+  '202611270001_fraud_detection.sql',
+  '202611280001_request_photo_upload.sql',
+  '202612120001_secureguard.sql',
+  '202612120002_secureguard_invariants.sql',
+  '202612120003_secureguard_window_catchup.sql',
+  '202612130001_secureguard_ai_containment.sql',
 ];
 const suites = [
   ['foundation_rls.sql', 'PASS: all Salahly foundation checks passed'],
@@ -35,6 +44,13 @@ const suites = [
   ['maintenance_foundation_rls.sql', 'PASS: all Salahly maintenance foundation'],
   ['inspection_dispatch_rls.sql', 'PASS: all Salahly inspection dispatch'],
   ['customer_appliance_requests_rls.sql', 'PASS: all Salahly customer appliance request'],
+  ['grounded_estimates_rls.sql', 'PASS: all Salahly grounded estimate'],
+  ['ai_assistance_rls.sql', 'PASS: all Salahly AI assistance checks passed'],
+  ['offer_reputation_rls.sql', 'PASS: all Salahly offer reputation'],
+  ['fraud_detection_rls.sql', 'PASS: all Salahly fraud detection checks passed'],
+  ['request_photo_upload.sql', 'PASS: request photo upload and publication verified'],
+  ['security_guard_rls.sql', 'PASS: all SecureGuard authorization and detection checks passed'],
+  ['security_ai_containment.sql', 'PASS: AI containment checks passed'],
 ];
 
 // Deliberately a SQL stand-in, not an Auth/Storage service emulator. Generated
@@ -117,7 +133,7 @@ async function snapshot(client) {
   const { rows } = await client.query(`
     select n.nspname, c.relname from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname in ('auth', 'public', 'storage') and c.relkind = 'r'
+    where n.nspname in ('auth', 'public', 'salahly_private', 'storage') and c.relkind = 'r'
     order by n.nspname, c.relname
   `);
   const result = {};
@@ -277,19 +293,53 @@ async function verifyInspectionDrift(client, migration) {
   }
 }
 
+async function verifyFraudConcurrency(observer, connect, lockEvents) {
+  const customer = randomUUID();
+  await observer.query(`insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
+    values($1,'authenticated','authenticated',$2,'{}','{"role":"customer","full_name":"Synthetic scan race"}',now(),now())`,
+  [customer, `${customer}@example.invalid`]);
+  await observer.query(`insert into public.service_requests(id,customer_id,category_id,category_name_en,category_name_ar,
+    category_icon_key,title,description,city,address,created_at,consented_at)
+    select gen_random_uuid(),$1,c.id,c.name_en,c.name_ar,c.icon_key,'Test repair','Synthetic scan race','Cairo',
+      'Test address',timestamptz '2019-01-01 12:00+00',timestamptz '2019-01-01 12:00+00'
+    from public.service_categories c cross join generate_series(1,5) where c.slug='plumbing'`, [customer]);
+
+  const [first, second] = await Promise.all([connect('fraud-first'), connect('fraud-retry')]);
+  const scan = "select public.scan_fraud_signals(timestamptz '2019-01-01 12:00+00') as added";
+  try {
+    await first.query('begin');
+    await first.query('set local role service_role');
+    assert.equal((await first.query(scan)).rows[0].added, 1);
+    await second.query('set role service_role');
+    const waiting = once(lockEvents, 'waiting', { signal: AbortSignal.timeout(10000) });
+    const retry = second.query(scan);
+    const [pid] = await Promise.race([waiting, retry.then(() => { throw new Error('scan retry did not wait for the first insert'); })]);
+    assert.equal(pid, second.processID);
+    assert.deepEqual((await observer.query('select pg_blocking_pids($1) as pids', [pid])).rows[0].pids, [first.processID]);
+    await first.query('commit');
+    assert.equal((await retry).rows[0].added, 0);
+  } finally {
+    await first.end();
+    await second.end();
+  }
+  // Keep the dismissal in the disposable database for the populated migration replay digest.
+  assert.equal((await observer.query('update salahly_private.fraud_flags set dismissed_at=clock_timestamp() where customer_id=$1', [customer])).rowCount, 1);
+  console.log('PASS overlapping service-role scans created one flag; dismissal retained for replay.');
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     deps: { type: 'string' },
-    through: { type: 'string', default: 'm11' },
+    through: { type: 'string', default: 'photo-upload' },
     suite: { type: 'string', multiple: true },
     concurrency: { type: 'boolean', default: false },
     verbose: { type: 'boolean', default: false },
     help: { type: 'boolean', default: false },
   } });
   if (values.help) {
-    console.log('Usage: node supabase/tests/run_local.mjs --deps <external npm prefix> [--through m6|m7|m8|m9|m10|m11] [--suite <filename> ...] [--concurrency] [--verbose]');
-    console.log('External-only setup: npm install --prefix <external npm prefix> --ignore-scripts --no-audit --no-fund embedded-postgres@18.6.0-beta.19 pg@8.23.1');
-    console.log('Default: M11 customer appliance requests fresh + ordered migration replay, all eight rollback suites in both phases.');
+    console.log('Usage: node supabase/tests/run_local.mjs --deps <external npm prefix> [--through m6|m7|m8|m9|m10|m11|m12|ai|reputation|fraud|photo-upload] [--suite <filename> ...] [--concurrency] [--verbose]');
+    console.log('External-only setup: npm install --prefix <external npm prefix> --ignore-scripts --no-audit --no-fund embedded-postgres@18.7.0-beta.19 pg@8.23.1');
+    console.log('Default: request photo upload fix + ordered migration replay, all thirteen rollback suites in both phases.');
     console.log('--through m6/m7/m8 preserves the earlier three/four/five-migration prefixes.');
     console.log('--suite explicitly selects a subset of the known rollback suites; omitted means all.');
     console.log('--concurrency additionally commits synthetic fixtures inside the disposable local database.');
@@ -297,9 +347,9 @@ async function main() {
     return;
   }
   assert(values.deps, '--deps must name the external npm installation prefix');
-  assert(['m6', 'm7', 'm8', 'm9', 'm10', 'm11'].includes(values.through), '--through must be m6, m7, m8, m9, m10, or m11');
+  assert(['m6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'ai', 'reputation', 'fraud', 'photo-upload', 'security'].includes(values.through), 'Unknown --through milestone; see --help');
   assert(!values.concurrency || values.through !== 'm6', '--concurrency requires M7 or later');
-  const count = { m6: 3, m7: 4, m8: 5, m9: 6, m10: 7, m11: 8 }[values.through];
+  const count = { m6: 3, m7: 4, m8: 5, m9: 6, m10: 7, m11: 8, m12: 9, ai: 10, reputation: 11, fraud: 12, 'photo-upload': 13, security: 17 }[values.through];
   const availableSuites = suites.slice(0, count);
   if (values.suite) {
     assert.equal(new Set(values.suite).size, values.suite.length, 'duplicate --suite argument');
@@ -307,7 +357,7 @@ async function main() {
     console.log(`EXPLICIT SUITE SUBSET: ${values.suite.join(', ')}`);
   }
   // Read complete files once. A missing selected milestone is never silently skipped.
-  const migrationFiles = await Promise.all(migrations.slice(0, values.through === 'm11' ? count + 1 : count).map(async (name) => ({
+  const migrationFiles = await Promise.all(migrations.slice(0, count >= 8 ? count + 1 : count).map(async (name) => ({
     name, source: await readFile(path.join(testDirectory, '..', 'migrations', name), 'utf8'),
   })));
   const suiteFiles = await Promise.all(availableSuites.filter(([name]) => !values.suite || values.suite.includes(name)).map(async ([name, finalNotice]) => ({
@@ -462,6 +512,24 @@ async function main() {
           if (values.concurrency) races += await inspection.runInspectionConcurrency({ connect, lockEvents, observer: client, legacy: inspectionLegacy });
           await inspection.retainInspectionFixtures(client);
           await verifyInspectionDrift(client, migrationFiles[6]);
+        }
+        if (values.concurrency && count >= 10) {
+          const { runAiQuotaConcurrency } = await import('../functions/ai-diagnose/quota_concurrency.mjs');
+          races += await runAiQuotaConcurrency({ connect });
+          const customerId = randomUUID();
+          await client.query(`
+            insert into auth.users(id,aud,role,email,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
+            values($1,'authenticated','authenticated',$2,'{}','{"full_name":"TEST AI quota replay","role":"customer"}',now(),now())
+          `, [customerId, `${customerId}@example.invalid`]);
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const { rows: [quota] } = await client.query('select public.consume_ai_assistance_quota($1) as allowed', [customerId]);
+            assert.equal(quota.allowed, true, 'populate AI quota replay fixture');
+          }
+          console.log('PASS AI populated replay fixture: consumed counters and window timestamps retained for ordered rerun.');
+        }
+        if (values.concurrency && count >= 12) {
+          await verifyFraudConcurrency(client, connect, lockEvents);
+          races++;
         }
         preserved = await snapshot(client);
       }

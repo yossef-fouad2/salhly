@@ -1,6 +1,9 @@
 import '../../data/models/service_category.dart';
 import '../../data/models/service_request.dart';
 import '../../imports/imports.dart';
+import '../../shared/motion/app_motion.dart';
+import 'request_ai_panel.dart';
+import 'request_estimate_panel.dart';
 import 'request_photo_image.dart';
 import 'service_request_form_cubit.dart';
 
@@ -10,10 +13,6 @@ class ServiceRequestProblemStep extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cubit = context.read<ServiceRequestFormCubit>();
-    final enabled = context.select(
-      (ServiceRequestFormCubit cubit) => cubit.state.canEdit,
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -30,35 +29,104 @@ class ServiceRequestProblemStep extends StatelessWidget {
               SizedBox(height: AppSpacing.ms),
               const _CategoryChoices(),
               SizedBox(height: AppSpacing.lg),
-              AppTextField(
-                key: const ValueKey('request-title'),
-                label: 'requests.title_label'.tr(),
-                hint: 'requests.title_hint'.tr(),
-                initialValue: cubit.state.draft.title,
-                maxLength: 120,
-                enabled: enabled,
-                textInputAction: TextInputAction.next,
-                onChanged: cubit.updateTitle,
-              ),
-              SizedBox(height: AppSpacing.md),
-              AppTextField(
-                key: const ValueKey('request-description'),
-                label: 'requests.description'.tr(),
-                hint: 'requests.description_hint'.tr(),
-                initialValue: cubit.state.draft.description,
-                minLines: 4,
-                maxLines: 8,
-                maxLength: 1000,
-                enabled: enabled,
-                keyboardType: TextInputType.multiline,
-                onChanged: cubit.updateDescription,
-              ),
+              const _ProblemFields(),
             ],
           ),
         ),
+        const RequestEstimatePanel(),
         SizedBox(height: AppSpacing.md),
         _RequestPhotos(userId: userId),
+        SizedBox(height: AppSpacing.md),
+        const RequestAiPanel(),
       ],
+    );
+  }
+}
+
+class _ProblemFields extends StatefulWidget {
+  const _ProblemFields();
+
+  @override
+  State<_ProblemFields> createState() => _ProblemFieldsState();
+}
+
+class _ProblemFieldsState extends State<_ProblemFields> {
+  late final TextEditingController _title;
+  late final TextEditingController _description;
+  late int _appliedRevision;
+
+  @override
+  void initState() {
+    super.initState();
+    final state = context.read<ServiceRequestFormCubit>().state;
+    final draft = state.draft;
+    _title = TextEditingController(text: draft.title);
+    _description = TextEditingController(text: draft.description);
+    _appliedRevision = state.aiAppliedRevision;
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cubit = context.read<ServiceRequestFormCubit>();
+    final enabled = context.select(
+      (ServiceRequestFormCubit cubit) => cubit.state.canEdit,
+    );
+    return BlocListener<ServiceRequestFormCubit, ServiceRequestFormState>(
+      listenWhen: (previous, current) =>
+          previous.aiAppliedRevision != current.aiAppliedRevision ||
+          previous.draft.title != current.draft.title ||
+          previous.draft.description != current.draft.description,
+      listener: (_, state) {
+        final applied = state.aiAppliedRevision > _appliedRevision;
+        _appliedRevision = state.aiAppliedRevision;
+        if (_title.text != state.draft.title) _title.text = state.draft.title;
+        if (_description.text != state.draft.description) {
+          _description.text = state.draft.description;
+        }
+        if (!applied || !state.canEdit) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Scrollable.ensureVisible(
+            context,
+            duration: AppMotion.durationOf(context, AppDurations.quick),
+            curve: AppCurves.decelerate,
+          );
+        });
+      },
+      child: Column(
+        children: [
+          AppTextField(
+            key: const ValueKey('request-title'),
+            label: 'requests.title_label'.tr(),
+            hint: 'requests.title_hint'.tr(),
+            controller: _title,
+            maxLength: 120,
+            enabled: enabled,
+            textInputAction: TextInputAction.next,
+            onChanged: cubit.updateTitle,
+          ),
+          SizedBox(height: AppSpacing.md),
+          AppTextField(
+            key: const ValueKey('request-description'),
+            label: 'requests.description'.tr(),
+            hint: 'requests.description_hint'.tr(),
+            controller: _description,
+            minLines: 4,
+            maxLines: 8,
+            maxLength: 1000,
+            enabled: enabled,
+            keyboardType: TextInputType.multiline,
+            onChanged: cubit.updateDescription,
+          ),
+        ],
+      ),
     );
   }
 }

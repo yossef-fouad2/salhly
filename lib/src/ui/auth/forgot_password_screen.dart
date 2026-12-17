@@ -1,6 +1,7 @@
 import 'package:salahly/src/imports/imports.dart';
 
 import 'bloc/auth_bloc.dart';
+import 'widgets/auth_controls.dart';
 import 'widgets/auth_scaffold.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
@@ -29,39 +30,35 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Widget build(BuildContext context) {
     final loading = context.select((AuthBloc bloc) => bloc.state.isLoading);
     return AuthScaffold(
-      title: 'auth.forgot_password'.tr(),
-      subtitle: 'auth.forgot_password_subtitle'.tr(),
+      title: 'auth.forgot_password'.tr(context: context),
+      subtitle: 'auth.forgot_password_subtitle'.tr(context: context),
+      backLabel: 'auth.back_to_login'.tr(context: context),
+      onBack: loading ? null : () => context.goNamed(AppRouteNames.login),
       children: [
         Form(
           key: _formKey,
-          child: AppTextField(
-            controller: _email,
-            label: 'auth.email'.tr(),
-            enabled: !loading,
-            validator: FormValidators.email,
-            keyboardType: TextInputType.emailAddress,
-            textInputAction: TextInputAction.done,
-            onFieldSubmitted: (_) => _submit(),
-            autofillHints: const [AutofillHints.email],
-            autocorrect: false,
-            prefixIcon: const Icon(Icons.email_outlined),
+          child: AuthGroup(
+            children: [
+              AppTextField(
+                controller: _email,
+                label: 'auth.email'.tr(context: context),
+                enabled: !loading,
+                validator: FormValidators.email,
+                keyboardType: TextInputType.emailAddress,
+                textDirection: TextDirection.ltr,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _submit(),
+                autofillHints: const [AutofillHints.email],
+                autocorrect: false,
+              ),
+            ],
           ),
         ),
         SizedBox(height: AppSpacing.lg),
-        AppButton(
-          label: 'auth.send_code'.tr(),
-          height: ButtonSize.large,
-          isFullWidth: true,
+        AuthPrimaryButton(
+          label: 'auth.send_code'.tr(context: context),
           isLoading: loading,
-          suffixIcon: const Icon(Icons.arrow_forward_rounded, size: 20),
-          onPressed: _submit,
-        ),
-        SizedBox(height: AppSpacing.sm),
-        TextButton(
-          onPressed: loading
-              ? null
-              : () => context.goNamed(AppRouteNames.login),
-          child: Text('auth.back_to_login'.tr()),
+          onPressed: loading ? null : _submit,
         ),
       ],
     );
